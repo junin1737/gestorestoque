@@ -91,10 +91,10 @@ async function loadRotinas() {
   if (ativo) ativo.checked = r.ativo === true;
   const horas = r.horas || {};
   $$('#rot-dias [data-dia]').forEach((el) => {
-    const hora = horas[el.dataset.dia];
+    const hora = horas[el.dataset.dia] || '';
     el.checked = !!hora;
     const campo = $(`#rot-dias [data-hora="${el.dataset.dia}"]`);
-    if (campo && hora) campo.value = hora;
+    if (campo) campo.value = hora;
   });
 }
 

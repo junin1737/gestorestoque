@@ -52,6 +52,7 @@ const {
 } = require('./audit');
 const { localNow, formatBrDateTime, mapExtractParts, sqlExtractDataHora, sqlDate } = require('./datetime');
 const { resolveOrigem, somenteServidorLocal, isServidorLocal, viaTunel } = require('./origem');
+const { reconciliarUsuariosDaBase } = require('./usuarios-base');
 const licenca = require('./licenca');
 const auth = require('./auth');
 const { gerarHashSenha } = require('./senha');
@@ -95,10 +96,13 @@ function listaLogin(usuarios, req) {
   return visiveis.map(usuarioLogin);
 }
 
+/** Sobe a cada teste/salvamento da base, para o painel recarregar mesmo quando o caminho não muda o arquivo de usuários. */
+let geracaoBase = 0;
+
 router.get('/health', (_req, res) => {
   // "base": impressão da base aberta. O painel recarrega quando ela muda (troca de banco no serviço).
   let base = '';
-  try { base = auth.escopoBase(); } catch { /* sem configuração */ }
+  try { base = `${auth.escopoBase()}:${geracaoBase}`; } catch { /* sem configuração */ }
   res.json({ ok: true, service: 'gestor-estoque', version: '1.0.0', base });
 });
 
@@ -107,6 +111,7 @@ router.get('/health', (_req, res) => {
  * da base anterior. A próxima consulta refaz o schema, as tabelas e os usuários a partir da base nova.
  */
 function reiniciarConexaoGeral() {
+  geracaoBase += 1;
   require('./db').resetarCaches();
   for (const mod of ['./importacao-notas', './importacao-gravar']) {
     try { require(mod).limparCache(); } catch { /* módulo sem cache */ }
@@ -115,39 +120,30 @@ function reiniciarConexaoGeral() {
   auth.limparCachesBase();
 }
 
-/** Usuários do painel desta base: cria os que estão em TB_FUNCIONARIO e ainda não estão no arquivo dela. */
+/** Usuários do painel desta base: só funcionários ativos agora, com o nome atual do cadastro. */
 async function sincronizarUsuariosDaBase(db, appCfg) {
   const usersCfg = loadUsersConfig(appCfg);
   const rows = await query(
     db,
     `SELECT ID_FUNCIONARIO, NOME, STATUS
      FROM TB_FUNCIONARIO
-     WHERE STATUS = 'A' OR STATUS IS NULL OR ID_FUNCIONARIO = 0
      ORDER BY NOME`
   );
-  const byId = new Map(usersCfg.usuarios.map((u) => [Number(u.id), u]));
-  let changed = false;
-  for (const r of rows) {
-    const id = Number(r.ID_FUNCIONARIO);
-    const nome = String(r.NOME || '').trim();
-    if (!byId.has(id)) {
-      usersCfg.usuarios.push({
-        id,
-        nome,
-        supervisor: id === 0,
-        permissoes: id === 0 ? fullPermissoes() : ensureModulos({}),
-      });
-      changed = true;
-    } else {
-      const u = byId.get(id);
-      if (u.nome !== nome && !u.supervisor) {
-        u.nome = nome;
-        changed = true;
-      }
+  const rec = reconciliarUsuariosDaBase(usersCfg.usuarios, rows.map((r) => ({
+    id: Number(r.ID_FUNCIONARIO),
+    nome: String(r.NOME || '').trim(),
+    status: r.STATUS,
+  })));
+  if (rec.changed) {
+    for (const u of rec.usuarios) {
+      if (!u.supervisor && !isMtEntradas(u)) u.permissoes = ensureModulos(u.permissoes);
     }
+    usersCfg.usuarios = rec.usuarios;
+    saveUsersConfig(appCfg, usersCfg);
   }
-  if (changed) saveUsersConfig(appCfg, usersCfg);
-  return rows;
+  return rec.usuarios
+    .filter((u) => !u.supervisor && !isMtEntradas(u))
+    .map((u) => ({ id: Number(u.id), ID_FUNCIONARIO: Number(u.id), NOME: u.nome }));
 }
 
 router.get('/network', (_req, res) => {
@@ -433,17 +429,21 @@ router.get('/funcionarios', async (req, res) => {
     const rows = await withDb((db) => sincronizarUsuariosDaBase(db, appCfg));
 
     const pacoteEntrada = require('./licenca').situacao().pacote_entrada === true;
+    const idsAtivos = new Set(rows.map((r) => Number(r.ID_FUNCIONARIO)));
     const list = listaLogin(
       loadUsersConfig(appCfg).usuarios
         .filter((u) => (u.mtEntradas ? pacoteEntrada : true)
-          && (u.supervisor || u.mtEntradas || rows.some((r) => Number(r.ID_FUNCIONARIO) === Number(u.id)))),
+          && (u.supervisor || isMtEntradas(u) || idsAtivos.has(Number(u.id)))),
       req
     );
 
     res.json({ ok: true, funcionarios: list });
   } catch (err) {
     const appCfg = loadAppConfig();
-    const list = listaLogin(loadUsersConfig(appCfg).usuarios, req);
+    const list = listaLogin(
+      loadUsersConfig(appCfg).usuarios.filter((u) => u.supervisor || isMtEntradas(u)),
+      req
+    );
     res.json({ ok: false, error: err.message, funcionarios: list });
   }
 });
@@ -459,15 +459,21 @@ function somenteSupervisor(req, res, next) {
 
 router.get('/usuarios', somenteSupervisor, async (req, res) => {
   const appCfg = loadAppConfig();
+  let sincronizou = false;
   try {
     await withDb((db) => sincronizarUsuariosDaBase(db, appCfg));
-  } catch { /* sem base agora: mostra o que já está no arquivo */ }
+    sincronizou = true;
+  } catch { /* sem base agora: não mostra funcionário de uma base anterior */ }
   const cfg = loadUsersConfig(appCfg);
-  res.json({ ok: true, usuarios: cfg.usuarios.map(publicUser), modulos: MODULOS });
+  const visiveis = sincronizou
+    ? cfg.usuarios
+    : cfg.usuarios.filter((u) => u.supervisor || isMtEntradas(u));
+  res.json({ ok: true, usuarios: visiveis.map(publicUser), modulos: MODULOS });
 });
 
 router.post('/usuarios', somenteSupervisor, async (req, res) => {
   const appCfg = loadAppConfig();
+  try { await withDb((db) => sincronizarUsuariosDaBase(db, appCfg)); } catch { /* segue com quem já está no arquivo */ }
   const cfg = loadUsersConfig(appCfg);
   const { supervisorSenha, revendaSenha, revendaNova, usuarios } = req.body || {};
   const supervisor = cfg.usuarios.find((u) => u.supervisor);

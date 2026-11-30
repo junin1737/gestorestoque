@@ -1,6 +1,7 @@
 'use strict';
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell } = require('electron');
 const { spawn } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 
 const NOME_APP = (() => {
@@ -45,25 +46,57 @@ function encerrarApp() {
 const { chaveRotinaDesligamento } = require('./server/rotinas-horario');
 let rotinaDisparada = '';
 
+function caminhoMarcaDesligamento() {
+  return path.join(require('./server/config').getAppDataDir(), 'desligamento-pendente.json');
+}
+
+/** Cancela só o desligamento que este app pediu. Não mexe num desligamento marcado pelo próprio Windows. */
+function cancelarDesligamentoPendente() {
+  const marca = caminhoMarcaDesligamento();
+  if (!fs.existsSync(marca)) return;
+  const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'shutdown.exe');
+  try {
+    const child = spawn(exe, ['/a'], { windowsHide: true, stdio: 'ignore' });
+    child.unref();
+  } catch { /* sem shutdown.exe */ }
+  try { fs.unlinkSync(marca); } catch { /* ignore */ }
+}
+
 function checarRotinaDesligamento() {
   if (encerrando) return;
   let cfg;
   try { cfg = require('./server/config').loadAppConfig(); } catch { return; }
-  const chave = chaveRotinaDesligamento(cfg.rotinas, new Date());
-  if (!chave || rotinaDisparada === chave) return;
+  const rotinas = cfg && cfg.rotinas;
+  if (!rotinas || rotinas.ativo !== true) {
+    cancelarDesligamentoPendente();
+    return;
+  }
+  const chave = chaveRotinaDesligamento(rotinas, new Date());
+  if (!chave) {
+    cancelarDesligamentoPendente();
+    return;
+  }
+  if (rotinaDisparada === chave) return;
   rotinaDisparada = chave;
+  try {
+    fs.writeFileSync(caminhoMarcaDesligamento(), JSON.stringify({ chave, em: new Date().toISOString() }));
+  } catch { /* sem a marca, o próximo ciclo não cancela um desligamento de outra origem */ }
   const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'shutdown.exe');
   const child = spawn(exe, ['/s', '/f', '/t', '20', '/c', 'Gestor Estoque: desligamento programado.'], {
     windowsHide: true,
     detached: true,
     stdio: 'ignore',
   });
+  let pedido = true;
   child.on('error', (err) => {
+    pedido = false;
     rotinaDisparada = '';
+    cancelarDesligamentoPendente();
     console.warn('Rotina de desligamento:', err.message);
   });
   child.unref();
   setTimeout(() => {
+    if (!pedido) return;
     try { encerrarApp(); } catch { /* ignore */ }
   }, 1000);
 }
