@@ -325,9 +325,10 @@ async function testOrSave(connectAfterSave) {
     $('#banco-emitente').hidden = false;
     $('#banco-empresa').textContent = conn.emitente?.nome_fanta || 'Conectado';
     $('#banco-fb').textContent = `Firebird ${conn.fbVersion} · ${conn.sistema}`;
+    const usu = conn.usuarios != null ? ` ${conn.usuarios} ${conn.usuarios === 1 ? 'usuário' : 'usuários'} na base.` : '';
     $('#banco-msg').textContent = connectAfterSave
-      ? `Configuração salva. Empresa: ${conn.emitente?.nome_fanta || '—'}`
-      : `Conexão OK (Firebird ${conn.fbVersion}).`;
+      ? `Configuração salva e conexão reiniciada. Empresa: ${conn.emitente?.nome_fanta || '—'}.${usu} Os painéis abertos voltam para o login.`
+      : `Conexão OK (Firebird ${conn.fbVersion}). Conexão reiniciada.${usu}`;
   } else {
     $('#banco-emitente').hidden = true;
     $('#banco-msg').textContent = connectAfterSave

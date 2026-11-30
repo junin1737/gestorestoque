@@ -27,6 +27,9 @@ const ImportacaoNfe = (() => {
     financeiroVisitado: false,
     saidaParams: null,
     itensFiltro: 'todos',
+    itensBusca: '',
+    periodo: 'mes',
+    filtroBusca: '',
     grupos: null,
   };
 
@@ -244,33 +247,75 @@ const ImportacaoNfe = (() => {
       if (tabFin) tabFin.hidden = true;
       $$('#imp-tabs .imp-tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === 'itens'));
     }
+    const titulos = {
+      inicio: ['Notas de entrada', 'Conferência e cadastro das notas de compra'],
+      consultar: ['Nova nota', 'Traga a nota pela chave, pelo XML ou digite à mão'],
+      params: ['Notas de entrada', 'Parâmetros da entrada de notas'],
+      sessao: ['Notas de entrada', 'Conferência da nota'],
+      item: ['Notas de entrada', 'Conferência do item'],
+    };
+    const [tit, sub] = titulos[name] || titulos.inicio;
+    const elTit = $('#page-title');
+    const elSub = $('#page-sub');
+    if (elTit && !$('#page-importacao')?.hidden) elTit.textContent = tit;
+    if (elSub && !$('#page-importacao')?.hidden) elSub.textContent = sub;
     renderNfChrome();
     if (name === 'consultar') syncChaveCount();
     deps.scrollAppTop?.();
   }
 
-  function setDateFiltersToday() {
+  function somarDias(ymd, dias) {
+    const d = new Date(`${ymd}T12:00:00`);
+    d.setDate(d.getDate() + dias);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function datasDoPeriodo(periodo) {
     const hoje = todayLocal();
-    state.filtroDe = hoje;
-    state.filtroAte = hoje;
+    if (periodo === 'hoje') return [hoje, hoje];
+    if (periodo === '7d') return [somarDias(hoje, -6), hoje];
+    return [`${hoje.slice(0, 8)}01`, hoje];
+  }
+
+  /** Volta a tela inicial para "Este mês", sem busca. */
+  function setDateFiltersToday() {
+    state.periodo = 'mes';
+    state.filtroBusca = '';
+    const [de, ate] = datasDoPeriodo('mes');
+    state.filtroDe = de;
+    state.filtroAte = ate;
     state.filtroNnf = '';
     state.filtroForn = '';
-    const de = $('#imp-filtro-de');
-    const ate = $('#imp-filtro-ate');
-    const nnf = $('#imp-filtro-nnf');
-    const forn = $('#imp-filtro-forn');
-    if (de) de.value = hoje;
-    if (ate) ate.value = hoje;
-    if (nnf) nnf.value = '';
-    if (forn) forn.value = '';
+    const busca = $('#imp-filtro-busca');
+    if (busca) busca.value = '';
+    const inDe = $('#imp-filtro-de');
+    const inAte = $('#imp-filtro-ate');
+    if (inDe) inDe.value = de;
+    if (inAte) inAte.value = ate;
+    syncPeriodoBtns();
+  }
+
+  function syncPeriodoBtns() {
+    $$('#imp-periodo [data-periodo]').forEach((b) => b.classList.toggle('active', b.dataset.periodo === state.periodo));
+    const box = $('#imp-filtro-periodo');
+    if (box) box.hidden = state.periodo !== 'periodo';
   }
 
   function readDateFilters() {
-    state.filtroDe = $('#imp-filtro-de')?.value || state.filtroDe || todayLocal();
-    state.filtroAte = $('#imp-filtro-ate')?.value || state.filtroAte || state.filtroDe;
-    state.filtroNnf = String($('#imp-filtro-nnf')?.value || state.filtroNnf || '').trim();
-    state.filtroForn = String($('#imp-filtro-forn')?.value || state.filtroForn || '').trim();
-    state.filtroDataCampo = $('#imp-filtro-data-campo')?.value || state.filtroDataCampo || 'entrada';
+    if (state.periodo === 'periodo') {
+      state.filtroDe = $('#imp-filtro-de')?.value || state.filtroDe || todayLocal();
+      state.filtroAte = $('#imp-filtro-ate')?.value || state.filtroAte || state.filtroDe;
+      state.filtroDataCampo = $('#imp-filtro-data-campo')?.value || state.filtroDataCampo || 'entrada';
+    } else {
+      [state.filtroDe, state.filtroAte] = datasDoPeriodo(state.periodo);
+      state.filtroDataCampo = 'entrada';
+    }
+    const busca = String($('#imp-filtro-busca')?.value ?? state.filtroBusca ?? '').trim();
+    state.filtroBusca = busca;
+    // Só número procura pelo nº da nota; texto (ou CNPJ formatado) procura o fornecedor.
+    const soNumero = /^\d{1,9}$/.test(busca.replace(/[.\s]/g, ''));
+    state.filtroNnf = soNumero ? busca.replace(/\D/g, '') : '';
+    state.filtroForn = soNumero ? '' : busca;
   }
 
   async function askPrompt(message, opts = {}) {
@@ -284,21 +329,23 @@ const ImportacaoNfe = (() => {
     return window.confirm(message);
   }
 
+  const TABS_SESSAO = ['dados', 'fornecedor', 'itens', 'financeiro', 'conferir'];
+
   function setTab(tab) {
-    state.tab = tab || 'dados';
+    state.tab = TABS_SESSAO.includes(tab) ? tab : 'dados';
     $$('#imp-tabs .imp-tab').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === state.tab);
     });
-    const dados = $('#imp-tab-dados');
-    const itens = $('#imp-tab-itens');
-    const fin = $('#imp-tab-financeiro');
-    if (dados) dados.hidden = state.tab !== 'dados';
-    if (itens) itens.hidden = state.tab !== 'itens';
-    if (fin) fin.hidden = state.tab !== 'financeiro';
+    TABS_SESSAO.forEach((t) => {
+      const el = $(`#imp-tab-${t}`);
+      if (el) el.hidden = state.tab !== t;
+    });
     if (state.tab === 'financeiro') {
       state.financeiroVisitado = true;
       renderFinanceiro();
     }
+    if (state.tab === 'conferir') renderConferir();
+    renderRodapeSessao();
   }
 
   /* ── HOME ───────────────────────────────────────────────────────────────── */
@@ -318,16 +365,53 @@ const ImportacaoNfe = (() => {
       parts.push(`data_campo=${encodeURIComponent(dataCampo)}`);
     }
     if (forn) parts.push(`fornecedor=${encodeURIComponent(forn)}`);
+    parts.push('resumo=1');
+    syncPeriodoBtns();
     const res = await api(`/importacao/notas?${parts.join('&')}`);
+    renderKpis(res.resumo, res.sessoes || []);
     renderSessoesLista(res.sessoes || []);
     renderNotasLista(res.notas || []);
   }
+
+  function renderKpis(resumo, sessoes) {
+    const box = $('#imp-kpis');
+    if (!box) return;
+    const r = resumo || {};
+    const pend = sessoes.reduce((acc, s) => acc + Number(s.resumo?.pendentes || 0), 0);
+    const venc = r.proximo_vencimento ? `próximo vencimento ${esc(fmtDateBr(r.proximo_vencimento).slice(0, 5))}` : 'nenhum vencimento a seguir';
+    const card = (rotulo, valor, sub, cls = '') => `
+      <div class="imp-kpi ${cls}">
+        <span class="imp-kpi-lbl">${rotulo}</span>
+        <strong>${valor}</strong>
+        <span class="hint">${sub}</span>
+      </div>`;
+    box.innerHTML = [
+      card('Notas no mês', resumo ? num(r.notas) : '—', resumo ? `${money(r.valor)} em compras` : 'sem dados'),
+      card('Em conferência', String(sessoes.length), `${pend} ${pend === 1 ? 'item pendente' : 'itens pendentes'}`, sessoes.length ? 'is-warn' : ''),
+      card('Itens recebidos', resumo ? num(r.itens) : '—', 'neste mês, pelas notas'),
+      card('Contas a pagar geradas', resumo ? money(r.contas_pagar) : '—', resumo ? venc : 'sem dados'),
+    ].join('');
+  }
+
+  function fonteChip(s) {
+    if (s.fonte === 'sefaz') return '<span class="imp-tag ok">SEFAZ</span>';
+    if (s.fonte === 'xml') return '<span class="imp-tag">XML</span>';
+    if (s.fonte === 'demo') return '<span class="imp-tag warn">Demo</span>';
+    if (s.manual) return '<span class="imp-tag roxo">Manual</span>';
+    return '';
+  }
+
+  const ICO_DOC = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>';
+
+  const ICO_VER = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>';
+  const ICO_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 5.5 18.5 11.5"/><path d="M4 20l.7-4.2L14.8 5.7a2 2 0 0 1 2.8 0l.7.7a2 2 0 0 1 0 2.8L7.2 20.3 3 21z"/></svg>';
+  const ICO_CANCEL = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="m9 9 6 6M15 9l-6 6"/></svg>';
 
   function renderSessoesLista(list) {
     const box = $('#imp-sessoes-lista');
     if (!box) return;
     if (!list.length) {
-      box.innerHTML = '<p class="empty">Nenhuma importação em andamento</p>';
+      box.innerHTML = '<p class="empty">Nenhuma nota em conferência</p>';
       return;
     }
     box.innerHTML = list.map((s) => {
@@ -337,35 +421,36 @@ const ImportacaoNfe = (() => {
       const fornNome = emit.xFant || emit.xNome || s.fornecedor?.cadastro?.nome_fanta || s.fornecedor?.cadastro?.nome || '—';
       const cnpj = formatCnpjDisplay(emit.CNPJ || s.fornecedor?.cadastro?.cnpj || '');
       const qtd = s.resumo?.total ?? (s.itens?.length || 0);
-      const dataEnt = fmtDateBr(s.createdAt || ide.dhEmi);
+      const conf = s.resumo?.conferidos || 0;
+      const pct = qtd ? Math.round((conf / qtd) * 100) : 0;
+      const dataEnt = fmtDateBr(s.dt_entrada || s.createdAt || ide.dhEmi);
       return `
-        <div class="imp-sessao-row-wrap">
-          <button type="button" class="imp-sessao-row" data-id="${esc(s.id)}">
-            <div>
-              <strong>NF ${esc(ide.nNF || '—')} · Série ${esc(ide.serie || '—')} · ${esc(fornNome)}</strong>
-              <span class="hint">CNPJ ${esc(cnpj || '—')} · ${qtd} itens · ${money(total.vNF)} · Entrada ${esc(dataEnt)}</span>
-              <span class="hint mono">${esc(s.chave || '')}</span>
-            </div>
-            <div class="imp-sessao-meta">
-              <span class="chip">${s.resumo?.conferidos || 0}/${qtd} conferidos</span>
-              <span class="chip warn">${s.resumo?.pendentes || 0} pend.</span>
-              ${s.manual ? '<span class="chip">Manual</span>' : ''}
-              ${s.fonte === 'demo' ? '<span class="chip pending">Demo</span>' : ''}
-              ${s.fonte === 'sefaz' ? '<span class="chip ok">SEFAZ</span>' : ''}
-              ${s.fonte === 'xml' ? '<span class="chip">XML</span>' : ''}
-            </div>
+        <div class="imp-conf-row">
+          <span class="imp-conf-ico">${ICO_DOC}</span>
+          <button type="button" class="imp-conf-main imp-sessao-row" data-id="${esc(s.id)}">
+            <strong>NF ${esc(ide.nNF || '—')} · ${esc(fornNome)}</strong>
+            <span class="hint">${cnpj ? `CNPJ ${esc(cnpj)} · ` : ''}${qtd} ${qtd === 1 ? 'item' : 'itens'} · entrada ${esc(dataEnt)}</span>
           </button>
-          <button type="button" class="btn small outline imp-btn-remover" data-id="${esc(s.id)}" title="Remover da conferência">Remover</button>
+          <div class="imp-conf-prog">
+            <div class="imp-barra"><div style="width:${pct}%"></div></div>
+            <span class="hint">${conf} de ${qtd} conferidos</span>
+          </div>
+          <strong class="imp-conf-val">${money(total.vNF)}</strong>
+          <span class="imp-conf-fonte">${fonteChip(s)}</span>
+          <div class="imp-conf-acoes">
+            <button type="button" class="btn primary imp-btn-continuar" data-id="${esc(s.id)}">Continuar</button>
+            <button type="button" class="btn small outline imp-btn-remover" data-id="${esc(s.id)}" title="Remover da conferência">Remover</button>
+          </div>
         </div>
       `;
     }).join('');
-    $$('.imp-sessao-row', box).forEach((btn) => {
+    $$('.imp-sessao-row, .imp-btn-continuar', box).forEach((btn) => {
       btn.addEventListener('click', () => openSessao(btn.dataset.id));
     });
     $$('.imp-btn-remover', box).forEach((btn) => {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        if (!await askConfirm('Remover esta nota da conferência?')) return;
+        if (!await askConfirm('Remover esta nota da conferência? O que já foi conferido nela se perde.')) return;
         const res = await api(`/importacao/sessoes/${btn.dataset.id}`, { method: 'DELETE' });
         if (!res.ok) deps.showMsg?.(res.error || 'Erro ao remover');
         else {
@@ -376,10 +461,6 @@ const ImportacaoNfe = (() => {
     });
   }
 
-  const ICO_VER = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>';
-  const ICO_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 5.5 18.5 11.5"/><path d="M4 20l.7-4.2L14.8 5.7a2 2 0 0 1 2.8 0l.7.7a2 2 0 0 1 0 2.8L7.2 20.3 3 21z"/></svg>';
-  const ICO_CANCEL = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="m9 9 6 6M15 9l-6 6"/></svg>';
-
   function renderNotasLista(list) {
     const box = $('#imp-notas-lista');
     if (!box) return;
@@ -387,26 +468,27 @@ const ImportacaoNfe = (() => {
       box.innerHTML = '<p class="empty">Nenhuma nota cadastrada no período</p>';
       return;
     }
-    box.innerHTML = list.map((n) => {
+    const cab = `
+      <div class="imp-notas-cab" aria-hidden="true">
+        <span>Entrada</span><span>Nota</span><span>Fornecedor</span><span class="num">Itens</span><span class="num">Valor</span><span>Situação</span><span></span>
+      </div>`;
+    box.innerHTML = cab + list.map((n) => {
       const st = String(n.status || '').trim().toUpperCase();
       const cancelada = st === 'C';
       return `
-      <div class="imp-sessao-row-wrap">
-        <div class="imp-sessao-row" style="cursor:default">
-          <div>
-            <strong>NF ${esc(n.nf_numero || '—')} · Série ${esc(n.nf_serie || '—')} · ${esc(n.fornecedor_nome || '—')}</strong>
-            <span class="hint">CNPJ ${esc(formatCnpjDisplay(n.fornecedor_cnpj) || '—')} · ${num(n.qtd_itens)} itens · ${money(n.vlr_itens)} · Entrada ${esc(fmtDateBr(n.dt_entrada))}</span>
-          </div>
-          <div class="imp-sessao-meta">
-            <span class="chip ${cancelada ? 'pending' : 'ok'}">${cancelada ? 'Cancelada' : 'Cadastrada'}</span>
+      <div class="imp-nota-linha">
+          <span class="imp-nl-data">${esc(fmtDateBr(n.dt_entrada))}</span>
+          <strong class="imp-nl-nf">${esc(n.nf_numero || '—')} · ${esc(n.nf_serie || '—')}</strong>
+          <span class="imp-nl-forn" title="${esc(formatCnpjDisplay(n.fornecedor_cnpj) || '')}">${esc(n.fornecedor_nome || '—')}</span>
+          <span class="num imp-nl-itens">${num(n.qtd_itens)}</span>
+          <span class="num imp-nl-val">${money(n.vlr_itens)}</span>
+          <span><span class="imp-tag ${cancelada ? 'erro' : 'ok'}">${cancelada ? 'Cancelada' : 'Cadastrada'}</span></span>
             <div class="imp-nota-acoes">
               <button type="button" class="btn small outline imp-btn-ico imp-btn-ver-nf" data-id="${esc(n.id_nfcompra)}" title="Visualizar" aria-label="Visualizar">${ICO_VER}<span class="imp-btn-ico-label">Visualizar</span></button>
               ${!cancelada ? `
               <button type="button" class="btn small outline imp-btn-ico imp-btn-editar-nf" data-id="${esc(n.id_nfcompra)}" title="Editar" aria-label="Editar">${ICO_EDIT}<span class="imp-btn-ico-label">Editar</span></button>
               <button type="button" class="btn small outline imp-btn-ico imp-btn-cancelar-nf" data-id="${esc(n.id_nfcompra)}" title="Cancelar" aria-label="Cancelar">${ICO_CANCEL}<span class="imp-btn-ico-label">Cancelar</span></button>` : ''}
             </div>
-          </div>
-        </div>
       </div>`;
     }).join('');
     $$('.imp-btn-ver-nf', box).forEach((btn) => {
@@ -541,10 +623,124 @@ const ImportacaoNfe = (() => {
     updateAddItemBtn();
     updateConfirmBtn();
     renderNfChrome();
+    const badge = $('#imp-tab-itens-qtd');
+    if (badge) badge.textContent = String(state.sessao?.itens?.length || 0);
     if (state.tab === 'financeiro') {
       state.financeiroVisitado = true;
       renderFinanceiro();
     }
+    if (state.tab === 'conferir') renderConferir();
+    renderRodapeSessao();
+  }
+
+  /** Barra de baixo da nota: volta/avança entre as abas, como nas telas aprovadas. */
+  function renderRodapeSessao() {
+    const el = $('#imp-sessao-rodape');
+    if (!el) return;
+    const s = state.sessao;
+    if (!s) {
+      el.innerHTML = '';
+      return;
+    }
+    const nomes = { dados: 'Dados da nota', fornecedor: 'Fornecedor', itens: 'Itens', financeiro: 'Financeiro', conferir: 'Conferir e gravar' };
+    const i = TABS_SESSAO.indexOf(state.tab);
+    const ant = TABS_SESSAO[i - 1];
+    const prox = TABS_SESSAO[i + 1];
+    let dica = '';
+    let principal = prox ? `<button type="button" class="btn primary" data-ir-tab="${prox}">${esc(nomes[prox])} →</button>` : '';
+    if (state.tab === 'itens') {
+      dica = 'Clique num item para conferir etapa por etapa.';
+      const temPendente = (s.itens || []).some((it) => !(it.status === 'conferido' || it.conferido));
+      if (temPendente) principal = '<button type="button" class="btn primary" id="imp-conferir-proximo">Conferir próximo pendente →</button>';
+    } else if (state.tab === 'conferir') {
+      dica = 'Gravando, a nota sai da lista "Em conferência".';
+      principal = '<button type="button" class="btn imp-btn-gravar" id="imp-rodape-gravar">✓ Gravar nota</button>';
+    }
+    el.innerHTML = `
+      <span class="hint">${esc(dica)}</span>
+      <div class="imp-rodape-btns">
+        ${ant ? `<button type="button" class="btn" data-ir-tab="${ant}">← ${esc(nomes[ant])}</button>` : ''}
+        ${principal}
+      </div>`;
+    $$('[data-ir-tab]', el).forEach((b) => b.addEventListener('click', () => {
+      setTab(b.dataset.irTab);
+      deps.scrollAppTop?.();
+    }));
+    $('#imp-conferir-proximo')?.addEventListener('click', () => {
+      const idx = (s.itens || []).findIndex((it) => !(it.status === 'conferido' || it.conferido));
+      if (idx >= 0) openItem(idx);
+    });
+    $('#imp-rodape-gravar')?.addEventListener('click', () => $('#imp-btn-confirmar')?.click());
+  }
+
+  /** Aba "Conferir e gravar": o que falta e o que acontece quando gravar. */
+  function renderConferir() {
+    const host = $('#imp-conf-host');
+    const s = state.sessao;
+    if (!host || !s) return;
+    const itens = s.itens || [];
+    const total = itens.length;
+    const conferidos = itens.filter((it) => it.status === 'conferido' || it.conferido).length;
+    const novos = itens.filter((it) => it.sistema?.criar_novo);
+    const semVinculo = itens.filter((it) => !it.sistema?.id_identificador && !it.sistema?.criar_novo).length;
+    const fornOk = fornecedorPronto(s);
+    const idForn = s.fornecedor?.id_fornec;
+    const natOk = !!(s.id_natope || s.natureza?.descricao);
+    const parcelas = s.financeiro?.parcelas || [];
+    const somaParc = parcelas.reduce((acc, p) => acc + Number(p.vDup || 0), 0);
+    const geraFin = itens.some((it) => (it.sistema?.gera_financeiro || 'S') !== 'N');
+    const aPagar = valorAPagarNf(s);
+    const erroParc = geraFin && parcelas.length ? erroParcelasNf(s, somaParc) : '';
+    let finTxt;
+    let finSt;
+    if (!geraFin) {
+      finTxt = 'Esta nota não gera contas a pagar';
+      finSt = 'ok';
+    } else if (!parcelas.length) {
+      finTxt = 'Parcelas ainda não informadas (confira a aba Financeiro)';
+      finSt = 'warn';
+    } else if (erroParc) {
+      finTxt = erroParc;
+      finSt = 'erro';
+    } else {
+      finTxt = `${parcelas.length} ${parcelas.length === 1 ? 'parcela soma' : 'parcelas somam'} o total a pagar`;
+      finSt = 'ok';
+    }
+    const linhas = [
+      [natOk ? 'ok' : 'warn', natOk ? 'Dados da nota e natureza de operação' : 'Natureza de operação não escolhida'],
+      [fornOk ? 'ok' : 'erro', idForn ? `Fornecedor vinculado (cód. ${esc(idForn)})` : (fornOk ? 'Fornecedor será cadastrado ao gravar' : 'Fornecedor sem vínculo')],
+      [conferidos === total && total ? 'ok' : 'erro', `${conferidos} de ${total} itens conferidos`],
+      ...(semVinculo ? [['erro', `${semVinculo} ${semVinculo === 1 ? 'item sem produto do estoque' : 'itens sem produto do estoque'}`]] : []),
+      ...(novos.length ? [['ok', `${novos.length} ${novos.length === 1 ? 'produto novo será cadastrado' : 'produtos novos serão cadastrados'}`]] : []),
+      [finSt, finTxt],
+    ];
+    const ico = (st) => (st === 'ok' ? '✓' : '!');
+    const geraEstoque = itens.filter((it) => String(it.sistema?.gera_estoque || 'S').toUpperCase() !== 'N');
+    const unidades = geraEstoque.reduce((acc, it) => acc + Number(qtdEntradaItem(it.sistema || {}, it.xml || {}).qtdEstoque || 0), 0);
+    const nomesNovos = novos.map((it) => it.sistema?.descricao || it.xml?.xProd).filter(Boolean);
+    const pronto = linhas.every(([st]) => st === 'ok');
+    host.innerHTML = `
+      <div class="imp-conf-grid">
+        <section class="imp-section">
+          <header class="imp-section-head"><h4>Lista de conferência</h4></header>
+          <ul class="imp-checklist">
+            ${linhas.map(([st, txt]) => `<li class="is-${st}"><span class="imp-check-ico">${ico(st)}</span><span>${txt}</span></li>`).join('')}
+          </ul>
+        </section>
+        <section class="imp-section">
+          <header class="imp-section-head"><h4>O que acontece ao gravar</h4></header>
+          <dl class="imp-resumo-gravar">
+            <div><dt>Estoque</dt><dd>${geraEstoque.length ? `+ ${num(unidades)} unidades em ${geraEstoque.length} ${geraEstoque.length === 1 ? 'produto' : 'produtos'}` : 'Não movimenta estoque'}</dd></div>
+            <div><dt>Produtos novos</dt><dd>${nomesNovos.length ? esc(nomesNovos.slice(0, 3).join(', ')) + (nomesNovos.length > 3 ? ` e mais ${nomesNovos.length - 3}` : '') : 'Nenhum'}</dd></div>
+            <div><dt>Contas a pagar</dt><dd>${geraFin ? (parcelas.length ? `${parcelas.length} ${parcelas.length === 1 ? 'parcela' : 'parcelas'} · ${money(somaParc)}` : `${money(aPagar.alvo ?? aPagar.vNf)} a definir`) : 'Não gera'}</dd></div>
+            <div><dt>Total da nota</dt><dd>${money(s.xml?.total?.vNF)}</dd></div>
+          </dl>
+        </section>
+      </div>
+      <div class="imp-aviso ${pronto ? 'ok' : 'warn'}">
+        <strong>${pronto ? 'Tudo pronto para gravar.' : 'Ainda falta resolver o que está marcado acima.'}</strong>
+        ${pronto ? 'A nota vai para o Clipp como compra, com o estoque, os custos e as contas a pagar. Se precisar, dá para reabrir ou cancelar depois.' : 'Resolva os pontos com ! antes de gravar.'}
+      </div>`;
   }
 
   function renderManualCabecalho() {
@@ -637,44 +833,49 @@ const ImportacaoNfe = (() => {
     const conferidos = s.resumo?.conferidos || 0;
     const total = s.resumo?.total || 0;
     const pct = total ? Math.round((conferidos / total) * 100) : 0;
-    const itensOk = total > 0 && s.resumo?.pendentes === 0 && conferidos === total;
-    const fornOk = fornecedorPronto(s);
-    const ok = !!(itensOk && fornOk);
     const fornNome = emit.xFant || emit.xNome || s.fornecedor?.cadastro?.nome_fanta || s.fornecedor?.cadastro?.nome || '';
+    const cnpj = formatCnpjDisplay(emit.CNPJ || s.fornecedor?.cadastro?.cnpj || '');
+    const chave = String(s.chave || '').replace(/\D/g, '').replace(/(\d{4})(?=\d)/g, '$1 ');
+    const noItem = state.view === 'item';
     el.hidden = false;
+    el.classList.toggle('is-compacto', noItem);
     el.innerHTML = `
       <button type="button" class="imp-chrome-back" id="imp-chrome-voltar" aria-label="Voltar">
         <svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
+      <span class="imp-chrome-ico">${ICO_DOC}</span>
       <div class="imp-chrome-title">
-        <strong>NF-e ${esc(ide.nNF || '—')} · ${esc(fornNome)}</strong>
-        <span>Série ${esc(ide.serie || '—')} · ${esc(rotuloNatureza(s) || ide.natOp || '')}</span>
+        <strong>NF-e ${esc(ide.nNF || '—')} · Série ${esc(ide.serie || '—')}
+          <span class="imp-tag warn">Em conferência</span>${fonteChip(s)}</strong>
+        <span>${esc(fornNome || '—')}${cnpj && !noItem ? ` · CNPJ ${esc(cnpj)}` : ''}${ide.dhEmi ? ` · emitida em ${esc(fmtDateBr(ide.dhEmi))}` : ''}</span>
+        ${chave && !noItem ? `<span class="mono imp-chrome-chave">${esc(chave)}</span>` : ''}
       </div>
-      <div class="imp-chrome-progress" title="${conferidos} de ${total} itens">
-        <div style="width:${pct}%"></div>
+      <div class="imp-chrome-tot">
+        <div class="imp-chrome-tot-top"><span class="hint">Total da nota</span><strong class="imp-chrome-total">${money(tot.vNF)}</strong></div>
+        ${noItem ? '' : `<div class="imp-chrome-progress" title="${conferidos} de ${total} itens"><div style="width:${pct}%"></div></div>
+        <span class="imp-chrome-count">${conferidos} de ${total} itens conferidos</span>`}
       </div>
-      <span class="imp-chrome-count">${conferidos} de ${total} itens</span>
-      <strong class="imp-chrome-total">Total ${money(tot.vNF)}</strong>
-      <button type="button" class="btn" id="imp-chrome-danfe">DANFE</button>
-      <button type="button" class="btn" id="imp-chrome-fin">Financeiro</button>
-      <button type="button" class="btn" id="imp-chrome-sair">Sair</button>
-      <button type="button" class="btn primary ${ok ? '' : 'is-disabled'}" id="imp-chrome-gravar" aria-disabled="${ok ? 'false' : 'true'}">Gravar nota</button>
+      <div class="imp-chrome-btns">
+        ${noItem ? '<button type="button" class="btn" id="imp-chrome-dados">Dados da nota</button><button type="button" class="btn" id="imp-chrome-fin">Financeiro</button>' : ''}
+        <button type="button" class="btn" id="imp-chrome-danfe">${ICO_DOC} DANFE</button>
+        <button type="button" class="btn" id="imp-chrome-sair">Sair</button>
+      </div>
     `;
     $('#imp-chrome-voltar')?.addEventListener('click', () => {
       if (state.view === 'item') {
-        showView('sessao');
-        renderSessao();
+        voltarParaListaItens();
       } else {
         $('#imp-voltar-inicio')?.click();
       }
     });
     $('#imp-chrome-danfe')?.addEventListener('click', () => $('#imp-btn-ver-pdf')?.click());
-    $('#imp-chrome-fin')?.addEventListener('click', () => {
+    const irPara = (tab) => {
       showView('sessao');
-      const finTab = document.querySelector('#imp-tabs .imp-tab[data-tab="financeiro"]');
-      finTab?.click();
-    });
-    $('#imp-chrome-gravar')?.addEventListener('click', () => $('#imp-btn-confirmar')?.click());
+      renderSessao();
+      setTab(tab);
+    };
+    $('#imp-chrome-fin')?.addEventListener('click', () => irPara('financeiro'));
+    $('#imp-chrome-dados')?.addEventListener('click', () => irPara('dados'));
     $('#imp-chrome-sair')?.addEventListener('click', () => leaveSessaoToHome());
   }
 
@@ -1505,11 +1706,21 @@ const ImportacaoNfe = (() => {
 
   function setFiltroItens(filtro) {
     state.itensFiltro = filtro;
-    ['todos', 'pendentes', 'sem-vinculo', 'verificados'].forEach((id) => {
+    ['todos', 'pendentes', 'sem-vinculo', 'verificados', 'novos'].forEach((id) => {
       const btn = $(`#imp-itens-${id}`);
       if (btn) btn.classList.toggle('active', id === filtro);
     });
     renderItensLista();
+  }
+
+  /** Situação de um item na lista: rótulo e cor. */
+  function situacaoItem(it) {
+    const sys = it.sistema || {};
+    const done = it.status === 'conferido' || !!it.conferido;
+    if (done) return ['Conferido', 'ok'];
+    if (!sys.id_identificador && !sys.criar_novo) return ['Sem vínculo', 'erro'];
+    if (sys.criar_novo) return ['Produto novo', 'azul'];
+    return ['Pendente', 'cinza'];
   }
 
   function renderItensLista() {
@@ -1521,55 +1732,86 @@ const ImportacaoNfe = (() => {
     const box = $('#imp-itens-lista');
     if (!box || !s) return;
     const itens = s.itens || [];
+    const feito = (it) => it.status === 'conferido' || !!it.conferido;
+    const temVinculo = (it) => !!(it.sistema?.id_identificador || it.sistema?.criar_novo);
+    const cont = {
+      todos: itens.length,
+      pendentes: itens.filter((it) => !feito(it)).length,
+      verificados: itens.filter(feito).length,
+      'sem-vinculo': itens.filter((it) => !temVinculo(it)).length,
+      novos: itens.filter((it) => it.sistema?.criar_novo).length,
+    };
+    const rotulos = { todos: 'Todos', pendentes: 'Pendentes', verificados: 'Conferidos', 'sem-vinculo': 'Sem vínculo', novos: 'Produtos novos' };
+    Object.keys(rotulos).forEach((k) => {
+      const b = $(`#imp-itens-${k}`);
+      if (b) b.textContent = `${rotulos[k]} ${cont[k]}`;
+    });
+    const prog = $('#imp-itens-progresso');
+    if (prog) prog.textContent = `${cont.verificados} de ${cont.todos} conferidos`;
+    const barra = $('#imp-itens-progress-bar');
+    if (barra) barra.style.width = `${cont.todos ? Math.round((cont.verificados / cont.todos) * 100) : 0}%`;
+    const atencao = $('#imp-itens-atencao');
     if (!itens.length) {
       box.innerHTML = '<p class="empty">Nenhum item na nota</p>';
+      if (atencao) atencao.innerHTML = '';
       return;
     }
     const filtro = state.itensFiltro || 'todos';
+    const q = String(state.itensBusca || '').trim().toLowerCase();
     const visiveis = itens.map((it, idx) => ({ it, idx })).filter(({ it }) => {
-      const done = it.status === 'conferido' || !!it.conferido;
-      const sys = it.sistema || {};
-      const vinculado = !!(sys.id_identificador || sys.criar_novo);
-      if (filtro === 'pendentes') return !done;
-      if (filtro === 'verificados') return done;
-      if (filtro === 'sem-vinculo') return !vinculado;
+      if (filtro === 'pendentes' && feito(it)) return false;
+      if (filtro === 'verificados' && !feito(it)) return false;
+      if (filtro === 'sem-vinculo' && temVinculo(it)) return false;
+      if (filtro === 'novos' && !it.sistema?.criar_novo) return false;
+      if (q) {
+        const blob = `${it.xml?.xProd || ''} ${it.xml?.cProd || ''} ${it.xml?.cEAN || ''} ${it.sistema?.descricao || ''}`.toLowerCase();
+        if (!blob.includes(q)) return false;
+      }
       return true;
     });
     if (!visiveis.length) {
-      const vazio = filtro === 'pendentes'
-        ? 'Nenhum item pendente'
-        : filtro === 'verificados'
-          ? 'Nenhum item verificado'
-          : filtro === 'sem-vinculo'
-            ? 'Nenhum item sem vínculo'
-            : 'Nenhum item na nota';
-      box.innerHTML = `<p class="empty">${vazio}</p>`;
-      return;
+      box.innerHTML = `<p class="empty">${q ? 'Nenhum item com essa busca' : `Nenhum item em “${rotulos[filtro]}”`}</p>`;
+    } else {
+      box.innerHTML = visiveis.map(({ it, idx }) => {
+        const xml = it.xml || {};
+        const sys = it.sistema || {};
+        const vinculado = temVinculo(it);
+        const done = feito(it);
+        const [stLbl, stCls] = situacaoItem(it);
+        const qtdNota = qtdDaNota(sys, xml);
+        const notaTxt = qtdNota > 0 ? `${num(qtdNota)} ${esc(uniDaNota(sys, xml))}` : '—';
+        const estoqueTxt = vinculado
+          ? `${esc(sys.descricao || xml.xProd || '')}${sys.criar_novo ? ' <span class="hint">(será cadastrado)</span>' : ''}`
+          : '<span class="imp-sem-prod">— escolher produto —</span>';
+        const atual = Number(state.itemIndex) === Number(idx) && state.view === 'item';
+        return `
+          <button type="button" class="imp-item-row is-${stCls}${atual ? ' is-current' : ''}" data-idx="${idx}">
+            <span class="imp-item-num ${done ? 'is-ok' : `is-${stCls}`}">${done ? '✓' : esc(it.nItem)}</span>
+            <span class="imp-item-main">
+              <strong>${esc(xml.xProd || '—')}</strong>
+              <span class="mono hint">${xml.cProd ? `cód. forn. ${esc(xml.cProd)}` : ''}</span>
+            </span>
+            <span class="imp-item-estoque">${estoqueTxt}</span>
+            <span class="num imp-item-qnota">${notaTxt}</span>
+            <span class="num imp-item-qentra">${vinculado ? htmlEntraEstoque(sys, xml) : '—'}</span>
+            <span class="num imp-item-val">${money(xml.vProd || xml.vUnCom)}</span>
+            <span class="imp-item-sit"><span class="imp-tag ${stCls}">${stLbl}</span></span>
+            <span class="imp-item-mini hint">${notaTxt} · ${money(xml.vProd || xml.vUnCom)}</span>
+          </button>
+        `;
+      }).join('');
+      $$('.imp-item-row', box).forEach((btn) => {
+        btn.addEventListener('click', () => openItem(Number(btn.dataset.idx)));
+      });
     }
-    box.innerHTML = visiveis.map(({ it, idx }) => {
-      const xml = it.xml || {};
-      const sys = it.sistema || {};
-      const vinculado = !!(sys.id_identificador || sys.criar_novo);
-      const done = it.status === 'conferido' || !!it.conferido;
-      const cls = done ? 'ok' : (vinculado ? 'warn' : 'sem-vinculo');
-      const descForn = xml.xProd || '—';
-      return `
-        <button type="button" class="imp-item-row ${done ? 'ok' : cls}${Number(state.itemIndex) === Number(idx) && state.view === 'item' ? ' is-current' : ''}" data-idx="${idx}">
-          <span class="imp-item-num">${done ? '✓' : esc(it.nItem)}</span>
-          <div class="imp-item-main">
-            <strong>${esc(descForn)}</strong>
-            ${(sys.id_identificador || sys.criar_novo) && sys.descricao
-    ? `<span class="imp-item-estoque">${esc(sys.descricao)}</span>`
-    : ''}
-            ${htmlQtdItem(sys, xml)}
-          </div>
-          <span class="imp-item-val">${money(xml.vProd || xml.vUnCom)}</span>
-        </button>
-      `;
-    }).join('');
-    $$('.imp-item-row', box).forEach((btn) => {
-      btn.addEventListener('click', () => openItem(Number(btn.dataset.idx)));
-    });
+    if (atencao) {
+      const falta = cont.pendentes;
+      const semV = itens.map((it) => (!temVinculo(it) ? it.nItem : null)).filter(Boolean);
+      atencao.innerHTML = falta
+        ? `<div class="imp-aviso warn"><strong>${falta} ${falta === 1 ? 'item ainda precisa' : 'itens ainda precisam'} de atenção.</strong>
+            ${semV.length ? `${semV.length === 1 ? 'O item' : 'Os itens'} ${esc(semV.join(', '))} não ${semV.length === 1 ? 'tem' : 'têm'} produto no estoque: vincule a um existente ou cadastre como novo.` : 'Abra cada item pendente e confirme as etapas.'}</div>`
+        : '';
+    }
   }
 
   /* ── FORNECEDOR ─────────────────────────────────────────────────────────── */
@@ -3118,26 +3360,30 @@ const ImportacaoNfe = (() => {
     else if (tab === 'lote') panelHtml = `${panelLote(it, sys, xml)}${panelAnp(sys)}`;
     else panelHtml = panelAnp(sys);
 
+    const proxEtapa = ITEM_TABS_ETAPA[etapaIdx + 1];
     const footerHtml = tab === 'ficha'
-      ? `<button type="button" class="btn primary" id="imp-salvar-ficha">Salvar ficha</button>`
+      ? `<span class="hint">Ficha do produto novo</span><div class="imp-item-footer-btns"><button type="button" class="btn primary" id="imp-salvar-ficha">Salvar ficha</button></div>`
       : `
-        <button type="button" class="btn primary" id="imp-verificar-item">Verificar este item</button>
-        <button type="button" class="btn" id="${isLastTab ? 'imp-salvar-proximo' : 'imp-proxima-etapa'}">${isLastTab ? 'Concluir e ir ao próximo' : 'Próxima etapa'}</button>
-        <button type="button" class="btn outline" id="imp-etapa-anterior" ${etapaIdx <= 0 ? 'disabled' : ''}>Etapa anterior</button>
-        <button type="button" class="btn" id="imp-voltar-itens">Voltar aos itens</button>`;
+        <span class="hint">Etapa ${etapaIdx + 1} de ${ITEM_TABS_ETAPA.length} · ${esc(ITEM_TABS_ETAPA[etapaIdx]?.label || '')}</span>
+        <div class="imp-item-footer-btns">
+          <button type="button" class="btn" id="imp-voltar-itens">Voltar aos itens</button>
+          <button type="button" class="btn" id="imp-verificar-item" title="Confere o item inteiro de uma vez">Conferir item</button>
+          <button type="button" class="btn outline" id="imp-etapa-anterior" ${etapaIdx <= 0 ? 'disabled' : ''}>← Etapa anterior</button>
+          <button type="button" class="btn primary" id="${isLastTab ? 'imp-salvar-proximo' : 'imp-proxima-etapa'}">${isLastTab ? 'Concluir e ir ao próximo →' : `Confirmar e seguir: ${esc(proxEtapa?.label || '')} →`}</button>
+        </div>`;
 
     host.innerHTML = `
       <div class="imp-item-toolbar">
-        <button type="button" class="btn" id="imp-item-voltar">Itens</button>
+        <button type="button" class="btn imp-item-voltar-btn" id="imp-item-voltar">Itens</button>
         <div class="imp-item-heading">
-          <h3>Item ${esc(it.nItem)} · ${esc(xml.xProd || sys.descricao || '')}</h3>
-          <p class="hint">${vinculado ? `Vinculado · ${esc(sys.id_identificador || 'novo')}` : 'Sem vínculo'} · CFOP ${esc(xml.CFOP || '')}</p>
+          <h3>Item ${esc(it.nItem)} de ${total} · ${esc(xml.xProd || sys.descricao || '')} <span class="imp-tag ${situacaoItem(it)[1]}">${esc(situacaoItem(it)[0])}</span></h3>
+          <p class="hint">${vinculado ? `${sys.criar_novo ? 'Produto novo' : `Ident. ${esc(sys.id_identificador)}`}` : 'Sem vínculo'}${xml.CFOP ? ` · CFOP ${esc(xml.CFOP)}` : ''}${xml.NCM ? ` · NCM ${esc(xml.NCM)}` : ''}</p>
         </div>
         <div class="imp-item-nav">
-          <button type="button" class="btn small" id="imp-item-prev" ${state.itemIndex <= 0 ? 'disabled' : ''}>Anterior</button>
-          <button type="button" class="btn small" id="imp-item-next" ${state.itemIndex >= total - 1 ? 'disabled' : ''}>Próximo</button>
+          <button type="button" class="btn" id="imp-item-prev" ${state.itemIndex <= 0 ? 'disabled' : ''}>← Anterior</button>
+          <button type="button" class="btn" id="imp-item-next" ${state.itemIndex >= total - 1 ? 'disabled' : ''}>Próximo →</button>
         </div>
-        <span class="imp-status ${stCls}">${stLbl}</span>
+        <span class="imp-status ${stCls}" hidden>${stLbl}</span>
       </div>
       ${tab === 'ficha' ? '' : itemTabNav()}
       <div class="imp-item-scroll">
@@ -5029,7 +5275,7 @@ const ImportacaoNfe = (() => {
           ciencia: true,
         },
       });
-      if (btn) btn.textContent = 'Consultar';
+      if (btn) btn.textContent = 'Buscar na SEFAZ';
     }
     if (btn) btn.disabled = false;
     if (!res.ok) {
@@ -5087,6 +5333,58 @@ const ImportacaoNfe = (() => {
     state.sessao = res.sessao;
     const idx = (state.sessao.itens?.length || 1) - 1;
     openItem(idx);
+  }
+
+  /** Notas emitidas para a loja (mesma lista do "Consultar compras"), só as que faltam lançar. */
+  async function carregarNotasSefaz() {
+    const panel = $('#imp-sefaz-panel');
+    const box = $('#imp-sefaz-lista');
+    const st = $('#imp-sefaz-status');
+    if (!panel || !box) return;
+    let res;
+    try {
+      res = await api('/compras');
+    } catch {
+      res = null;
+    }
+    if (!res?.ok) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    const pend = (res.notas || []).filter((n) => n.status === 'Pendente');
+    if (st) st.textContent = res.certificadoOk ? `${pend.length} ${pend.length === 1 ? 'nota para lançar' : 'notas para lançar'}` : '';
+    if (!res.certificadoOk) {
+      box.innerHTML = '<div class="imp-aviso info"><strong>Notas emitidas contra a loja.</strong> Com o certificado digital configurado, o Gestor consulta na SEFAZ as notas emitidas para o seu CNPJ e mostra aqui para importar com um clique.</div>';
+      return;
+    }
+    if (!pend.length) {
+      box.innerHTML = '<p class="empty">Nenhuma nota da SEFAZ esperando lançamento.</p>';
+      return;
+    }
+    box.innerHTML = `
+      <div class="imp-sefaz-cab" aria-hidden="true"><span>Emissão</span><span>Fornecedor</span><span>Nota</span><span class="num">Valor</span><span></span></div>
+      ${pend.slice(0, 30).map((n) => `
+        <div class="imp-sefaz-linha">
+          <span>${esc(fmtDateBr(n.dhEmi))}</span>
+          <span class="imp-nl-forn">${esc(n.emitente || '—')}</span>
+          <span>${esc(n.nNF || '—')} · ${esc(n.serie || '—')}</span>
+          <span class="num">${money(n.vNF)}</span>
+          <span class="imp-sefaz-acao"><button type="button" class="btn small primary" data-chave="${esc(n.chave)}">Importar</button></span>
+        </div>`).join('')}`;
+    $$('button[data-chave]', box).forEach((b) => b.addEventListener('click', async () => {
+      const inp = $('#imp-chave');
+      if (inp) inp.value = b.dataset.chave;
+      syncChaveCount();
+      b.disabled = true;
+      b.textContent = 'Importando…';
+      try {
+        await consultarChave();
+      } finally {
+        b.disabled = false;
+        b.textContent = 'Importar';
+      }
+    }));
   }
 
   /* ── PARÂMETROS ─────────────────────────────────────────────────────────── */
@@ -5634,9 +5932,66 @@ const ImportacaoNfe = (() => {
   /* ── EVENTS / API PÚBLICA ───────────────────────────────────────────────── */
 
   function bindEvents() {
-    $('#imp-btn-hoje')?.addEventListener('click', () => {
-      setDateFiltersToday();
+    $$('#imp-periodo [data-periodo]').forEach((b) => b.addEventListener('click', () => {
+      state.periodo = b.dataset.periodo;
+      syncPeriodoBtns();
+      if (state.periodo === 'periodo') {
+        const [de, ate] = [$('#imp-filtro-de'), $('#imp-filtro-ate')];
+        if (de && !de.value) de.value = state.filtroDe || todayLocal();
+        if (ate && !ate.value) ate.value = state.filtroAte || todayLocal();
+        de?.focus();
+        return;
+      }
       loadHome();
+    }));
+    let buscaHomeTimer = null;
+    $('#imp-filtro-busca')?.addEventListener('input', () => {
+      clearTimeout(buscaHomeTimer);
+      buscaHomeTimer = setTimeout(() => loadHome(), 400);
+    });
+    $('#imp-filtro-busca')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        clearTimeout(buscaHomeTimer);
+        loadHome();
+      }
+    });
+    $('#imp-itens-busca')?.addEventListener('input', (e) => {
+      state.itensBusca = e.target.value;
+      renderItensLista();
+    });
+    $('#imp-itens-novos')?.addEventListener('click', () => setFiltroItens('novos'));
+    $('#imp-btn-manual-nova')?.addEventListener('click', () => criarManual());
+    const drop = $('#imp-xml-drop');
+    const lerXmlArquivo = async (file) => {
+      if (!file) return;
+      const txt = await file.text();
+      const m = txt.match(/Id=["']NFe(\d{44})["']/i) || txt.match(/<chNFe>(\d{44})<\/chNFe>/i);
+      if (!m) {
+        deps.showMsg?.('Este arquivo não parece ser o XML de uma NF-e (não achei a chave de acesso).');
+        return;
+      }
+      state.xmlTextPendente = txt;
+      const inp = $('#imp-chave');
+      if (inp) inp.value = m[1];
+      syncChaveCount();
+      const lbl = $('#imp-xml-drop-txt');
+      if (lbl) lbl.textContent = file.name;
+      await consultarChave();
+      if (lbl) lbl.textContent = 'Arraste o XML aqui';
+      const fi = $('#imp-xml-file');
+      if (fi) fi.value = '';
+    };
+    $('#imp-xml-file')?.addEventListener('change', (e) => lerXmlArquivo(e.target.files?.[0]));
+    drop?.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      drop.classList.add('is-over');
+    });
+    drop?.addEventListener('dragleave', () => drop.classList.remove('is-over'));
+    drop?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      drop.classList.remove('is-over');
+      lerXmlArquivo(e.dataTransfer?.files?.[0]);
     });
     $('#imp-btn-filtrar')?.addEventListener('click', () => loadHome());
     const blurAndFilter = (e) => {
@@ -5646,11 +6001,12 @@ const ImportacaoNfe = (() => {
         loadHome();
       }
     };
-    $('#imp-filtro-nnf')?.addEventListener('keydown', blurAndFilter);
-    $('#imp-filtro-forn')?.addEventListener('keydown', blurAndFilter);
     $('#imp-filtro-de')?.addEventListener('keydown', blurAndFilter);
     $('#imp-filtro-ate')?.addEventListener('keydown', blurAndFilter);
-    $('#imp-btn-nova')?.addEventListener('click', () => showView('consultar'));
+    $('#imp-btn-nova')?.addEventListener('click', () => {
+      showView('consultar');
+      carregarNotasSefaz();
+    });
     $('#imp-btn-manual')?.addEventListener('click', () => criarManual());
     $('#imp-itens-todos')?.addEventListener('click', () => setFiltroItens('todos'));
     $('#imp-itens-pendentes')?.addEventListener('click', () => setFiltroItens('pendentes'));

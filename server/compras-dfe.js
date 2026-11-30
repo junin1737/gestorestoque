@@ -603,7 +603,13 @@ async function obterXmlParaImportar(chave) {
   return { ok: true, chave: ch, xmlText: baixado.xmlText, via: 'sefaz' };
 }
 
+/** Troca de base: o CNPJ é lido de novo na próxima consulta (as notas ficam guardadas por CNPJ). */
+function trocarBase() {
+  cnpjAtivo = '';
+}
+
 module.exports = {
+  trocarBase,
   INTERVALO_MS,
   iniciar,
   listar,

@@ -118,7 +118,9 @@ function showConfirm(message, { okLabel = 'Confirmar', cancelLabel = 'Cancelar' 
     };
     btnSim.onclick = () => finish(true);
     btnNao.onclick = () => finish(false);
-    dlg.onclose = () => resolve(false);
+    // O "close" do diálogo anterior chega depois que o mesmo diálogo já foi reaberto para a pergunta
+    // seguinte; sem esta checagem ele respondia "não" sozinho (ex.: manifestação de Ciência da nota).
+    dlg.onclose = () => { if (!dlg.open) finish(false); };
     if (!dlg.open) dlg.showModal();
   });
 }
@@ -151,7 +153,9 @@ function pedirAutorizacao() {
       finish({ tipo: tipo.value === 'revenda' ? 'revenda' : 'supervisor', senha: senha.value });
     };
     btnCancel.onclick = () => finish(null);
-    dlg.onclose = () => resolve(null);
+    // O "close" do diálogo anterior chega depois que o mesmo diálogo já foi reaberto para a pergunta
+    // seguinte; sem esta checagem ele respondia "não" sozinho (ex.: manifestação de Ciência da nota).
+    dlg.onclose = () => { if (!dlg.open) finish(null); };
     if (!dlg.open) dlg.showModal();
     setTimeout(() => senha.focus(), 30);
   });
@@ -182,7 +186,9 @@ function showPrompt({ message, password = false, defaultValue = '' } = {}) {
     };
     btnOk.onclick = () => finish(input.value);
     btnCancel.onclick = () => finish(null);
-    dlg.onclose = () => resolve(null);
+    // O "close" do diálogo anterior chega depois que o mesmo diálogo já foi reaberto para a pergunta
+    // seguinte; sem esta checagem ele respondia "não" sozinho (ex.: manifestação de Ciência da nota).
+    dlg.onclose = () => { if (!dlg.open) finish(null); };
     if (!dlg.open) dlg.showModal();
     setTimeout(() => input.focus(), 30);
   });
@@ -1161,6 +1167,7 @@ function optionsUnidades(selected) {
 }
 
 async function loadFuncionarios() {
+  vigiarBaseNoLogin();
   const res = await api('/funcionarios');
   state.funcionarios = res.funcionarios || [];
   const sel = $('#login-usuario');
@@ -1307,6 +1314,8 @@ function fillUserChrome() {
 }
 
 let offlineDesde = 0;
+/** Impressão da base aberta quando o painel carregou (vem do /api/health). */
+let baseAberta = '';
 let avisoDesconexao = false;
 let conexaoTimer = null;
 
@@ -1325,6 +1334,15 @@ async function pulsoConexao() {
   try {
     const res = await fetch('/api/health', { cache: 'no-store', signal: ctrl.signal, credentials: 'same-origin' });
     if (!res.ok) throw new Error('offline');
+    // Banco trocado no serviço: recarrega o painel inteiro para não sobrar nada da base anterior.
+    const saude = await res.json().catch(() => ({}));
+    if (saude.base) {
+      if (baseAberta && saude.base !== baseAberta) {
+        location.reload();
+        return;
+      }
+      baseAberta = saude.base;
+    }
     if (avisoDesconexao) window.dispatchEvent(new CustomEvent('gestor-conectado'));
     offlineDesde = 0;
     avisoDesconexao = false;
@@ -1340,6 +1358,25 @@ async function pulsoConexao() {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Na tela de login o pulso não roda: confere só a base, para a lista de usuários não ficar da base anterior. */
+let vigiaBaseTimer = null;
+function vigiarBaseNoLogin() {
+  if (vigiaBaseTimer) return;
+  vigiaBaseTimer = setInterval(async () => {
+    if ($('#view-login')?.hidden) return;
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store', credentials: 'same-origin' });
+      const saude = await res.json();
+      if (!saude.base) return;
+      if (baseAberta && saude.base !== baseAberta) {
+        location.reload();
+        return;
+      }
+      baseAberta = saude.base;
+    } catch { /* servidor fora: tenta de novo */ }
+  }, 10000);
 }
 
 function iniciarConexao() {
@@ -2062,6 +2099,18 @@ $('#btn-filtro-condicional')?.addEventListener('click', () => {
   $('#btn-filtro-condicional').classList.toggle('primary', state.filtroCondicional);
   loadEstoque();
 });
+$('#btn-filtro-minimo')?.addEventListener('click', () => {
+  state.filtroMinimo = !state.filtroMinimo;
+  $('#btn-filtro-minimo').classList.toggle('primary', state.filtroMinimo);
+  $('#btn-filtro-minimo').setAttribute('aria-pressed', String(state.filtroMinimo));
+  loadEstoque();
+});
+$('#btn-mais-filtros')?.addEventListener('click', () => {
+  const linha = $('.estoque-filtro-cond');
+  if (!linha) return;
+  linha.classList.toggle('is-aberto');
+  $('#btn-mais-filtros').setAttribute('aria-expanded', String(linha.classList.contains('is-aberto')));
+});
 $('#btn-exportar-estoque')?.addEventListener('click', () => exportarEstoqueCsv());
 
 function exportarEstoqueCsv() {
@@ -2149,7 +2198,7 @@ async function loadEstoque() {
   const q = state.buscaAplicada || $('#estoque-busca').value.trim();
   const status = state.estoqueStatus || 'A';
   const barras = state.buscaBarras && String(q).length > 5 ? '&barras=1' : '';
-  const cond = state.filtroCondicional ? '&condicional=1' : '';
+  const cond = `${state.filtroCondicional ? '&condicional=1' : ''}${state.filtroMinimo ? '&minimo=1' : ''}`;
   const res = await api(`/estoque?q=${encodeURIComponent(q)}&status=${encodeURIComponent(status)}${barras}${cond}${queryFiltroEstoque()}`);
   state.estoqueLista = res.itens || [];
   renderEstoqueLista();
@@ -2193,10 +2242,11 @@ function syncGrupoFiltro() {
   sel.innerHTML = `<option value="">Grupo</option>${grupos.map((g) => `<option value="${escapeAttr(g)}" ${g === cur ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}`;
 }
 
-function qtdClass(qtd) {
+function qtdClass(qtd, minimo) {
   const n = Number(qtd || 0);
-  if (n < 0) return 'is-neg';
-  if (n > 0 && n <= 5) return 'is-low';
+  if (n <= 0) return 'is-neg';
+  if (Number(minimo) > 0 && n < Number(minimo)) return 'is-low';
+  if (!(Number(minimo) > 0) && n <= 5) return 'is-low';
   return '';
 }
 
@@ -2208,7 +2258,7 @@ function codigoEstoque(it) {
 
 function botaoCondicional(it) {
   if (!(Number(it.qtd_reserv) > 0)) return '';
-  return `<button type="button" class="btn small" data-cond-prod="${it.id_identificador}">Condicional</button>`;
+  return `<button type="button" class="est-tag est-tag-roxo" data-cond-prod="${it.id_identificador}">Em condicional (${fmtNum(it.qtd_reserv)})</button>`;
 }
 
 function renderEstoqueLista() {
@@ -2237,7 +2287,7 @@ function renderEstoqueLista() {
   const selectedId = state.selecionado?.id_identificador;
   const rows = list.map((it) => {
     const qtd = Number(it.qtd_atual || 0);
-    const cls = qtdClass(qtd);
+    const cls = qtdClass(qtd, it.qtd_minim);
     const active = `${Number(selectedId) === Number(it.id_identificador) ? 'is-active' : ''}${it.foco ? ' is-foco' : ''}`;
     const inativo = String(it.status || 'A').toUpperCase() === 'I';
     const uni = escapeHtml(it.uni_medida || 'UN');
@@ -2288,16 +2338,24 @@ function renderEstoqueLista() {
         const sep = it.similar && !rows[i - 1]?.it.similar
           ? `<p class="est-grade">Produtos Similares / Mesma Grade</p>`
           : '';
+        const etiquetas = [
+          qtd <= 0 ? '<span class="est-tag est-tag-vermelho">Sem estoque</span>'
+            : (Number(it.qtd_minim) > 0 && qtd < Number(it.qtd_minim) ? '<span class="est-tag est-tag-laranja">Abaixo do mínimo</span>' : ''),
+          row.inativo ? '<span class="est-tag">Inativo</span>' : '',
+        ].join('');
         return `${sep}<div class="est-card ${active}" data-id="${it.id_identificador}">
           <div class="est-card-ico" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M3 8.5 12 4l9 4.5v11L12 20 3 15.5z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>
+            <svg viewBox="0 0 24 24"><path d="M3 8.5 12 4l9 4.5v11L12 20 3 15.5z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M3 8.5 12 13l9-4.5M12 13v7" fill="none" stroke="currentColor" stroke-width="1.75"/></svg>
           </div>
-          <div>
+          <div class="est-card-txt">
             <strong>${escapeHtml(it.descricao_exibicao || it.descricao)}</strong>
-            <div class="prod-sub">${codigoEstoque(it)}${barras ? ` · ${escapeHtml(barras)}` : ''}${it.prc_venda != null ? ` · ${fmtMoney(it.prc_venda)}` : ''}</div>
+            <div class="prod-sub">${escapeHtml(String(it.id_identificador ?? ''))}${barras ? ` · ${escapeHtml(barras)}` : ''}${it.prc_venda != null ? ` · ${fmtMoney(it.prc_venda)}` : ''}</div>
             ${botaoCondicional(it)}
           </div>
-          <span class="est-qtd ${cls}">${fmtNum(qtd)} ${uni}</span>
+          <div class="est-card-fim">
+            <span class="est-qtd ${cls}">${fmtNum(qtd)} ${uni}</span>
+            ${etiquetas}
+          </div>
         </div>`;
       }).join('')}
     </div>`;
@@ -2334,6 +2392,72 @@ async function openProduto(idIdentificador) {
   $('#edit-produto-meta').textContent = `#${det.item.id_estoque} · ID ${det.item.id_identificador}`;
   showEstoqueEdicao();
   renderDetalhe();
+}
+
+async function preencherSubgruposFicha(it) {
+  const sel = $('#f-subgrupo');
+  if (!sel) return;
+  if (!state.subgrupos) {
+    const res = await api('/estoque-subgrupos');
+    state.subgrupos = res.ok ? (res.subgrupos || []) : [];
+  }
+  const grupo = Number(it?.id_grupo) || null;
+  const atual = Number(it?.extras?.id_subgrupo) || null;
+  const lista = state.subgrupos.filter((sg) => !grupo || sg.id_grupo == null || Number(sg.id_grupo) === grupo);
+  sel.innerHTML = '<option value="">—</option>' + lista.map((sg) => `<option value="${sg.id}" ${sg.id === atual ? 'selected' : ''}>${escapeHtml(sg.descricao)}</option>`).join('');
+}
+
+async function carregarHistoricoFicha(it) {
+  const host = $('#pf-hist-host');
+  if (!host || host.dataset.carregado === String(it.id_identificador)) return;
+  host.dataset.carregado = String(it.id_identificador);
+  const res = await api(`/estoque/${it.id_identificador}/historico`);
+  if (!res.ok) {
+    host.innerHTML = `<p class="hint">${escapeHtml(res.error || 'Não foi possível carregar o histórico.')}</p>`;
+    delete host.dataset.carregado;
+    return;
+  }
+  const tabela = (titulo, linhas, papel) => `
+    <div class="pf-card">
+      <h4>${titulo}</h4>
+      ${linhas.length ? `<div class="pf-tab-wrap"><table class="pf-tab">
+        <thead><tr><th scope="col">Data</th><th scope="col">Documento</th><th scope="col">${papel}</th><th scope="col" class="num">Qtd</th><th scope="col" class="num">Valor</th></tr></thead>
+        <tbody>${linhas.slice(0, 15).map((m) => `<tr><td>${escapeHtml(m.data || '')}</td><td>${escapeHtml(m.documento || '')}</td><td>${escapeHtml(m.pessoa || '—')}</td><td class="num">${fmtNum(m.qtd)}</td><td class="num">${fmtMoney(m.valor)}</td></tr>`).join('')}</tbody>
+      </table></div>${linhas.length > 15 ? `<p class="pf-dica">Mostrando 15 de ${linhas.length}. Use o botão Histórico para ver tudo, em PDF ou WhatsApp.</p>` : ''}` : '<p class="pf-dica">Nenhum registro.</p>'}
+    </div>`;
+  host.innerHTML = `<div class="pf-g2">${tabela('Vendas', res.vendas || [], 'Cliente')}${tabela('Compras', res.compras || [], 'Fornecedor')}</div>`;
+}
+
+/** Só os campos novos que mudaram e que o usuário pode editar (campo desabilitado não vai). */
+function coletarExtrasProduto(it) {
+  const ex = it.extras || {};
+  const body = {};
+  const ativo = (id) => { const el = $(id); return el && !el.disabled ? el : null; };
+  const txtCampo = (id, chave, antes) => {
+    const el = ativo(id);
+    if (!el) return;
+    const v = String(el.value || '').trim();
+    if (v !== String(antes || '').trim()) body[chave] = v;
+  };
+  const numCampo = (id, chave, antes) => {
+    const el = ativo(id);
+    if (!el) return;
+    const v = String(el.value || '').trim() ? parseBrMoney(el.value) : 0;
+    if (Math.abs(v - Number(antes || 0)) > 1e-6) body[chave] = v;
+  };
+  txtCampo('#f-obs', 'obs', ex.obs);
+  txtCampo('#f-inf-nfe', 'inf_nfe', ex.inf_nfe);
+  numCampo('#f-peso', 'peso', ex.peso);
+  numCampo('#f-peso-liq', 'peso_liq', ex.peso_liq);
+  numCampo('#p-atacado', 'prc_atacado', ex.prc_atacado);
+  numCampo('#p-qtd-atacado', 'qtd_atacado', ex.qtd_atacado);
+  numCampo('#p-comissao', 'por_comissao', ex.por_comissao);
+  numCampo('#q-minimo', 'qtd_minim', ex.qtd_minim);
+  const frac = ativo('#f-fracionado');
+  if (frac && (frac.value === 'S') !== !!ex.fracionado) body.fracionado = frac.value === 'S';
+  const sub = ativo('#f-subgrupo');
+  if (sub && (Number(sub.value) || null) !== (Number(ex.id_subgrupo) || null)) body.id_subgrupo = Number(sub.value) || null;
+  return body;
 }
 
 async function abrirNovoProduto() {
@@ -2448,7 +2572,9 @@ function perguntarEnviarManage() {
     };
     btnSim.onclick = () => finish(true);
     btnNao.onclick = () => finish(false);
-    dlg.onclose = () => { if (!escolheu) resolve(null); };
+    // O "close" do diálogo anterior chega depois que o mesmo diálogo já foi reaberto para a pergunta
+    // seguinte; sem esta checagem ele respondia "não" sozinho (ex.: manifestação de Ciência da nota).
+    dlg.onclose = () => { if (!escolheu && !dlg.open) finish(null); };
     if (!dlg.open) dlg.showModal();
   });
 }
@@ -2586,8 +2712,13 @@ $('#btn-salvar-produto').addEventListener('click', async () => {
   }
   if (!res.ok) return showMsg(res.error || 'Erro ao salvar');
   if (res.aviso) showMsg(res.aviso);
-  showToast(state.isNovo ? 'Produto cadastrado com sucesso.' : 'Dados alterados com sucesso.');
   const keepId = res.item?.id_identificador || it.id_identificador;
+  const extras = coletarExtrasProduto(it);
+  if (keepId && Object.keys(extras).length) {
+    const resEx = await api(`/estoque/${keepId}/extras`, { method: 'PUT', body: extras });
+    if (!resEx.ok) showMsg(`O produto foi gravado, mas ${String(resEx.error || 'os campos novos não foram gravados.').replace(/^./, (c) => c.toLowerCase())}`);
+  }
+  showToast(state.isNovo ? 'Produto cadastrado com sucesso.' : 'Dados alterados com sucesso.');
   await loadEstoque();
   if (isDesktopLayout() && keepId && !state.isNovo) {
     await openProduto(Number(keepId));
@@ -2817,104 +2948,186 @@ function renderDetalhe() {
   const inativo = String(it.status || 'A').toUpperCase() === 'I';
   const desktop = isDesktopLayout();
 
+  const ex = it.extras || {};
+  const colsEx = ex.colunas || {};
+  const obsDestaque = ex.obs && !ex.obs_automatica ? ex.obs : '';
+  const reserv = Number(it.qtd_reserv || 0);
+  const qtdMin = Number(ex.qtd_minim ?? it.qtd_minim ?? 0);
+  const fichaDis = editarFicha || state.isNovo ? '' : 'disabled';
+  const precoDis = editarVenda ? '' : 'disabled';
+  const grupoAtual = state.grupos.find((g) => Number(g.id_grupo) === Number(it.id_grupo));
+  const caminhoGrupo = [grupoAtual?.descricao || it.grupo || '', ex.subgrupo || ''].filter(Boolean).join(' › ');
+  const resumoCards = state.isNovo ? [] : [
+    { rot: 'Em estoque', val: `${fmtNum(qtd)} ${uni}`, sub: qtdMin > 0 ? `mínimo ${fmtNum(qtdMin)} ${uni}` : 'sem mínimo', cls: qtd <= 0 ? 'is-alerta' : (qtdMin > 0 && qtd < qtdMin ? 'is-aviso' : '') },
+    { rot: 'Em condicional', val: `${fmtNum(reserv)} ${uni}`, sub: `disponível ${fmtNum(qtd - reserv)} ${uni}` },
+    { rot: 'Preço de venda', val: fmtMoney(it.prc_venda), sub: verCusto && it.prc_custo != null ? `margem ${fmtMargemVenda(it.prc_venda, it.prc_custo)}` : '' },
+    ...(verCusto && it.prc_custo != null ? [{ rot: 'Custo', val: fmtMoney(it.prc_custo), sub: ex.prc_medio != null ? `médio ${fmtMoney(ex.prc_medio)}` : '' }] : []),
+    { rot: 'Última venda', val: ex.ult_venda ? fmtDate(ex.ult_venda) : '—', sub: ex.ult_venda ? haQuantoTempo(ex.ult_venda) : 'nenhuma venda' },
+    { rot: 'Vendido em 90 dias', val: `${fmtNum(ex.vendido_90?.qtd || 0)} ${uni}`, sub: ex.vendido_90?.valor ? fmtMoney(ex.vendido_90.valor) : '' },
+  ];
+
   $('#estoque-detalhe').innerHTML = `
-    ${desktop ? `
-    <div class="ficha-aside-head">
-      <div>
-        <h2>${escapeHtml(it.descricao_exibicao || it.descricao || 'Novo produto')}</h2>
-        <p class="hint">Cód. ${escapeHtml(String(it.id_estoque ?? 'novo'))} · Ident. ${escapeHtml(String(it.id_identificador ?? 'novo'))}</p>
+    <div class="pf-card pf-topo">
+      <span class="pf-foto" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 8.5 12 4l9 4.5v11L12 20 3 15.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 8.5 12 13l9-4.5M12 13v7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
+      <div class="pf-topo-txt">
+        <div class="pf-topo-nome">
+          <h2>${escapeHtml(it.descricao_exibicao || it.descricao || 'Novo produto')}</h2>
+          ${state.isNovo ? '' : `<span class="pf-pill ${inativo ? '' : 'pf-pill-ok'}">${inativo ? 'Inativo' : 'Ativo'}</span>`}
+        </div>
+        <p>${state.isNovo ? 'Cadastro novo' : `Cód. ${escapeHtml(String(it.id_estoque ?? ''))} · Ident. ${escapeHtml(String(it.id_identificador ?? ''))}`}${caminhoGrupo ? ` · ${escapeHtml(caminhoGrupo)}` : ''} · ${uni}</p>
+        ${it.cod_barras || it.referencia ? `<p class="pf-sub">${it.cod_barras ? `Barras ${escapeHtml(it.cod_barras)}` : ''}${it.cod_barras && it.referencia ? ' · ' : ''}${it.referencia ? `Ref. ${escapeHtml(it.referencia)}` : ''}</p>` : ''}
       </div>
-      <span class="${inativo ? 'chip-inativo' : 'chip-ativo'}">${inativo ? 'Inativo' : 'Ativo'}</span>
+      <div class="pf-topo-acoes">
+        ${!state.isNovo ? '<button type="button" class="btn" id="btn-historico-prod">Histórico</button>' : ''}
+        ${!state.isNovo && can('condicionais', 'acesso') ? `<button type="button" class="btn" id="btn-condicionais-prod" ${reserv > 0 ? '' : 'disabled'}>Condicionais${reserv > 0 ? ` (${fmtNum(reserv)})` : ''}</button>` : ''}
+        ${desktop ? '<button type="button" class="btn" id="btn-cancelar-produto-aside">Fechar</button>' : ''}
+      </div>
+    </div>
+    ${obsDestaque ? `<div class="pf-obs-aviso" role="note">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12l-4 4H4z"/><path d="M16 20v-4h4"/><path d="M8 9h8M8 13h5"/></svg>
+      <div><strong>Observação:</strong> ${escapeHtml(obsDestaque)}</div>
+      <button type="button" class="pf-link" id="pf-obs-editar">Ver</button>
     </div>` : ''}
-    <div class="tabs">
-      <button class="tab active" data-tab="ficha">Ficha</button>
+    ${resumoCards.length ? `<div class="pf-resumo">${resumoCards.map((c) => `<div class="pf-card ${c.cls || ''}"><span>${escapeHtml(c.rot)}</span><strong>${escapeHtml(c.val)}</strong>${c.sub ? `<small>${escapeHtml(c.sub)}</small>` : ''}</div>`).join('')}</div>` : ''}
+    <div class="pf-card pf-abas-card">
+    <div class="tabs pf-abas">
+      <button class="tab active" data-tab="ficha">Dados gerais</button>
       <button class="tab" data-tab="precos">Preços</button>
-      <button class="tab" data-tab="quantidade">Quantidade</button>
+      <button class="tab" data-tab="quantidade">Estoque</button>
       ${!state.isNovo ? '<button class="tab" data-tab="fiscal">Fiscal</button>' : ''}
+      ${!state.isNovo ? '<button class="tab" data-tab="historico">Histórico</button>' : ''}
       ${(exibeAbaManage(it)) ? '<button class="tab" data-tab="manage">Manage</button>' : ''}
       ${showGrade || showSerial || showLote ? '<button class="tab" data-tab="controle">Grade / Lote</button>' : ''}
     </div>
+    <div class="pf-corpo">
     <div class="tab-pane" data-pane="ficha">
-      <div class="form-grid side-by-side">
-        <label>ID Estoque<input value="${it.id_estoque ?? 'Novo'}" disabled /></label>
-        <label>ID Identificador<input value="${it.id_identificador ?? 'Novo'}" disabled /></label>
-        <label class="full">Descrição<input id="f-descricao" maxlength="120" value="${escapeAttr(it.descricao)}" ${editarFicha || state.isNovo ? '' : 'disabled'} /></label>
-        ${!state.isNovo ? `<div class="full ficha-atalhos"><button type="button" class="btn small" id="btn-historico-prod">Histórico</button>${can('condicionais', 'acesso') ? `<button type="button" class="btn small" id="btn-condicionais-prod" ${Number(it.qtd_reserv) > 0 ? '' : 'disabled'}>Condicionais${Number(it.qtd_reserv) > 0 ? ` (${fmtNum(it.qtd_reserv)})` : ''}</button>` : ''}</div>` : ''}
-        <label class="full grupo-field">Grupo
-          <div class="input-row">
-            <select id="f-grupo" ${editarFicha || state.isNovo ? '' : 'disabled'}>
-              <option value="">Selecione o grupo</option>
-              ${state.grupos.map((g) => `<option value="${g.id_grupo}" ${Number(g.id_grupo) === Number(it.id_grupo) ? 'selected' : ''}>${escapeHtml(g.descricao)}</option>`).join('')}
+      <div class="pf-card">
+        <h4>Identificação</h4>
+        <div class="pf-g pf-g6">
+          <label class="pf-f s4">Descrição *<input id="f-descricao" maxlength="120" value="${escapeAttr(it.descricao)}" ${fichaDis} /></label>
+          <label class="pf-f s2">Desc. complementar<input id="f-cmpl" maxlength="30" value="${escapeAttr(it.desc_cmpl)}" ${editarFicha ? '' : 'disabled'} /></label>
+          <label class="pf-f s2 grupo-field">Grupo
+            <span class="pf-linha">
+              <select id="f-grupo" ${fichaDis}>
+                <option value="">Selecione o grupo</option>
+                ${state.grupos.map((g) => `<option value="${g.id_grupo}" ${Number(g.id_grupo) === Number(it.id_grupo) ? 'selected' : ''}>${escapeHtml(g.descricao)}</option>`).join('')}
+              </select>
+              <button type="button" class="btn" id="btn-novo-grupo" title="Cadastrar grupo" aria-label="Cadastrar grupo" ${fichaDis}>+</button>
+            </span>
+          </label>
+          ${colsEx.subgrupo || state.isNovo ? `<label class="pf-f s2">Subgrupo<select id="f-subgrupo" ${fichaDis}><option value="">—</option></select></label>` : ''}
+          <label class="pf-f s1">Unidade
+            <select id="f-un" ${fichaDis}>
+              ${optionsUnidades(it.uni_medida)}
             </select>
-            <button type="button" class="btn small" id="btn-novo-grupo" title="Cadastrar grupo" ${editarFicha || state.isNovo ? '' : 'disabled'}>+</button>
-          </div>
-        </label>
-        ${state.isNovo ? '<p class="hint full">Escolha um grupo já cadastrado ou use + para cadastrar na hora.</p>' : ''}
-        <label>Unid. medida
-          <select id="f-un" ${editarFicha || state.isNovo ? '' : 'disabled'}>
-            ${optionsUnidades(it.uni_medida)}
-          </select>
-        </label>
-        <div class="ficha-cod-status">
-          <div class="field">
-            <span>Cód. barras</span>
-            <div class="input-row barcode-row">
-              <input id="f-barras" maxlength="18" inputmode="numeric" autocomplete="off" value="${escapeAttr(it.cod_barras)}" ${editarFicha ? '' : 'disabled'} />
-              ${editarFicha ? `<button type="button" id="btn-scan-ficha-barras" class="btn icon-cam" title="Ler código de barras" aria-label="Ler código de barras">${CAMERA_ICON_SVG}</button>` : ''}
-            </div>
-          </div>
-          <label class="ficha-status">Status
-            <select id="f-status" ${editarFicha || state.isNovo ? '' : 'disabled'}>
+          </label>
+          <label class="pf-f s1">Status
+            <select id="f-status" ${fichaDis}>
               <option value="A" ${String(it.status || 'A').toUpperCase() !== 'I' ? 'selected' : ''}>Ativo</option>
               <option value="I" ${String(it.status || 'A').toUpperCase() === 'I' ? 'selected' : ''}>Inativo</option>
             </select>
           </label>
+          <div class="pf-f s3">Código de barras
+            <span class="pf-linha">
+              <input id="f-barras" maxlength="18" inputmode="numeric" autocomplete="off" aria-label="Código de barras" value="${escapeAttr(it.cod_barras)}" ${editarFicha ? '' : 'disabled'} />
+              ${editarFicha ? `<button type="button" id="btn-scan-ficha-barras" class="btn icon-cam" title="Ler código de barras" aria-label="Ler código de barras">${CAMERA_ICON_SVG}</button>` : ''}
+            </span>
+          </div>
+          <label class="pf-f s3">Referência<input id="f-ref" maxlength="18" value="${escapeAttr(it.referencia)}" ${editarFicha ? '' : 'disabled'} /></label>
         </div>
-        <label class="full">Referência<input id="f-ref" maxlength="18" value="${escapeAttr(it.referencia)}" ${editarFicha ? '' : 'disabled'} /></label>
-        <label class="full">Desc. complementar<input id="f-cmpl" maxlength="30" value="${escapeAttr(it.desc_cmpl)}" ${editarFicha ? '' : 'disabled'} /></label>
-        ${!state.isNovo && editarFicha ? `
-        <div class="full status-actions">
-          <button type="button" class="btn ${String(it.status || 'A').toUpperCase() === 'I' ? 'ok' : 'outline'}" id="btn-toggle-status">
-            ${String(it.status || 'A').toUpperCase() === 'I' ? 'Ativar produto' : 'Inativar produto'}
-          </button>
-          <span class="hint">Altera o campo STATUS na base (Clipp e ManagePro).</span>
-        </div>` : ''}
+        ${state.isNovo ? '<p class="pf-dica">Escolha um grupo já cadastrado ou use + para cadastrar na hora.</p>' : ''}
       </div>
+      <div class="pf-g2">
+        ${!state.isNovo ? `<div class="pf-card">
+          <h4>Fornecedores</h4>
+          ${(ex.fornecedores || []).length ? `<ul class="pf-lista">${ex.fornecedores.map((f) => `<li><span><strong>${escapeHtml(f.nome)}</strong>${f.ultimo && ex.ult_compra ? `<small>Última compra ${escapeHtml(fmtDate(ex.ult_compra))}</small>` : ''}</span>${f.preferencial ? '<span class="pf-pill pf-pill-azul">Preferencial</span>' : (f.ultimo ? '<span class="pf-pill">Último</span>' : '')}</li>`).join('')}</ul>` : '<p class="pf-dica">Nenhum fornecedor registrado.</p>'}
+        </div>` : ''}
+        <div class="pf-card">
+          <h4>Medidas e venda</h4>
+          <div class="pf-g pf-g2c">
+            ${colsEx.peso || state.isNovo ? `<label class="pf-f">Peso bruto (kg)<input id="f-peso" inputmode="decimal" value="${ex.peso ? escapeAttr(fmtNum3(ex.peso)) : ''}" ${editarFicha ? '' : 'disabled'} /></label>` : ''}
+            ${colsEx.peso_liq || state.isNovo ? `<label class="pf-f">Peso líquido (kg)<input id="f-peso-liq" inputmode="decimal" value="${ex.peso_liq ? escapeAttr(fmtNum3(ex.peso_liq)) : ''}" ${editarFicha ? '' : 'disabled'} /></label>` : ''}
+            ${colsEx.fracionado || state.isNovo ? `<label class="pf-f">Vende fracionado<select id="f-fracionado" ${editarFicha ? '' : 'disabled'}><option value="N">Não</option><option value="S" ${ex.fracionado ? 'selected' : ''}>Sim</option></select></label>` : ''}
+            ${ex.tipo_item ? `<div class="pf-f">Tipo do item<span class="pf-valor">${escapeHtml(ex.tipo_item)}</span></div>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="pf-card">
+        <h4>Observações</h4>
+        <div class="pf-g pf-g2c">
+          ${colsEx.obs || state.isNovo ? `<label class="pf-f s-all">Observação interna
+            <textarea id="f-obs" rows="3" maxlength="4000" ${editarFicha ? '' : 'disabled'}>${escapeHtml(ex.obs || '')}</textarea>
+            <span class="pf-dica">Escrita por alguém da loja, aparece em destaque no topo da ficha. A observação automática do cadastro pelo XML fica só aqui.</span>
+          </label>` : ''}
+          ${colsEx.inf_nfe || state.isNovo ? `<label class="pf-f s-all">Informação complementar da NF-e
+            <input id="f-inf-nfe" maxlength="200" value="${escapeAttr(ex.inf_nfe || '')}" ${editarFicha ? '' : 'disabled'} />
+            <span class="pf-dica">Sai na nota junto com este produto.</span>
+          </label>` : ''}
+        </div>
+      </div>
+      ${!state.isNovo && editarFicha ? `
+      <div class="status-actions pf-status">
+        <button type="button" class="btn ${String(it.status || 'A').toUpperCase() === 'I' ? 'ok' : 'outline'}" id="btn-toggle-status">
+          ${String(it.status || 'A').toUpperCase() === 'I' ? 'Ativar produto' : 'Inativar produto'}
+        </button>
+        <span class="hint">Altera o campo STATUS na base (Clipp e ManagePro).</span>
+      </div>` : ''}
     </div>
     <div class="tab-pane" data-pane="precos" hidden>
-      <div class="form-grid side-by-side">
-        <label>Preço de venda<input id="p-venda" inputmode="decimal" value="${escapeAttr(fmtMoney2(it.prc_venda))}" ${editarVenda ? '' : 'disabled'} /></label>
-        <label>Preço de custo
-          <input id="p-custo" inputmode="decimal"
-            value="${verCusto ? escapeAttr(fmtMoney2(it.prc_custo)) : '****'}" ${editarCusto ? '' : 'disabled'} class="${verCusto ? '' : 'masked'}" />
-        </label>
-        <p class="hint full">${verCusto ? `Margem: ${fmtMargem(it.prc_venda, it.prc_custo)}` : 'Custo oculto pela permissão do usuário.'}</p>
+      <div class="pf-card">
+        <h4>Varejo</h4>
+        <div class="pf-g pf-g3c">
+          <label class="pf-f">Preço de venda<input id="p-venda" inputmode="decimal" value="${escapeAttr(fmtMoney2(it.prc_venda))}" ${editarVenda ? '' : 'disabled'} /></label>
+          <label class="pf-f">Preço de custo
+            <input id="p-custo" inputmode="decimal"
+              value="${verCusto ? escapeAttr(fmtMoney2(it.prc_custo)) : '****'}" ${editarCusto ? '' : 'disabled'} class="${verCusto ? '' : 'masked'}" />
+          </label>
+          <div class="pf-f">Margem sobre a venda<span class="pf-valor" id="p-margem">${verCusto ? fmtMargemVenda(it.prc_venda, it.prc_custo) : '—'}</span></div>
+          ${verCusto && ex.prc_medio != null ? `<div class="pf-f">Custo médio<span class="pf-valor">${fmtMoney(ex.prc_medio)}</span></div>` : ''}
+          ${verCusto ? `<div class="pf-f">Markup<span class="pf-valor" id="p-markup">${fmtMargem(it.prc_venda, it.prc_custo).replace('.', ',')}</span></div>` : ''}
+          ${colsEx.comissao || state.isNovo ? `<label class="pf-f">Comissão do vendedor (%)<input id="p-comissao" inputmode="decimal" value="${ex.por_comissao ? escapeAttr(fmtMoney2(ex.por_comissao)) : ''}" ${precoDis} /></label>` : ''}
+        </div>
+        <p class="pf-dica">${verCusto ? 'A margem e o markup recalculam enquanto você digita.' : 'Custo oculto pela permissão do usuário.'}</p>
       </div>
+      ${colsEx.atacado || state.isNovo ? `<div class="pf-card">
+        <h4>Atacado</h4>
+        <div class="pf-g pf-g3c">
+          <label class="pf-f">Preço de atacado<input id="p-atacado" inputmode="decimal" value="${ex.prc_atacado ? escapeAttr(fmtMoney2(ex.prc_atacado)) : ''}" ${precoDis} /></label>
+          <label class="pf-f">A partir de (${uni})<input id="p-qtd-atacado" inputmode="decimal" value="${ex.qtd_atacado ? escapeAttr(fmtNum(ex.qtd_atacado)) : ''}" ${precoDis} /></label>
+          ${verCusto ? `<div class="pf-f">Margem no atacado<span class="pf-valor" id="p-margem-atacado">${ex.prc_atacado ? fmtMargemVenda(ex.prc_atacado, it.prc_custo) : '—'}</span></div>` : ''}
+        </div>
+      </div>` : ''}
     </div>
     <div class="tab-pane" data-pane="quantidade" hidden>
       <input id="q-atual" type="hidden" value="${escapeAttr(fmtMoney2(it.qtd_atual))}" ${editarQtd ? '' : 'disabled'} />
       <input id="q-add" type="hidden" value="${escapeAttr(fmtMoney2(0))}" />
       <input id="q-rem" type="hidden" value="${escapeAttr(fmtMoney2(0))}" />
-      <div class="qty-hero">
-        <span>Quantidade atual</span>
-        <strong id="q-hero">${fmtNum(qtd)} ${uni}</strong>
+      <div class="pf-card pf-trio">
+        <div><span>Atual</span><strong id="q-hero">${fmtNum(qtd)} ${uni}</strong></div>
+        <div><span>Em condicional</span><strong>${fmtNum(reserv)} ${uni}</strong></div>
+        <div><span>Disponível</span><strong class="${qtd - reserv > 0 ? 'is-ok' : 'is-alerta'}">${fmtNum(qtd - reserv)} ${uni}</strong></div>
+      </div>
+      <div class="pf-card">
+        <h4>Ajustar contagem</h4>
+        <div class="qty-stepper">
+          <button type="button" id="q-minus" aria-label="Tirar um" ${editarQtd ? '' : 'disabled'}>−</button>
+          <div class="qty-delta" id="q-delta-lbl">0</div>
+          <button type="button" id="q-plus" aria-label="Somar um" ${editarQtd ? '' : 'disabled'}>+</button>
+        </div>
+        <div class="qty-pair">
+          <label>Nova quantidade
+            <input id="q-nova" inputmode="decimal" value="${escapeAttr(fmtMoney2(it.qtd_atual))}" ${editarQtd ? '' : 'disabled'} />
+          </label>
+          <div id="q-diff" class="diff-box">Diferença: 0</div>
+        </div>
+        <div class="pf-g pf-g2c" style="margin-top:0.75rem">
+          <label class="pf-f">Observação do ajuste (opcional)
+            <input id="q-obs" maxlength="120" placeholder="Contagem de prateleira" ${editarQtd ? '' : 'disabled'} />
+          </label>
+          ${colsEx.minimo || state.isNovo ? `<label class="pf-f">Estoque mínimo (${uni})<input id="q-minimo" inputmode="decimal" value="${qtdMin ? escapeAttr(fmtNum(qtdMin)) : ''}" ${editarQtd ? '' : 'disabled'} /></label>` : ''}
+        </div>
         ${!state.isNovo ? `<small class="qty-ultima" id="q-ultima">${escapeHtml(textoUltimaAlteracao(it.ultima_alteracao))}</small>` : ''}
       </div>
-      <p class="hint" style="margin:0 0 0.35rem;font-size:0.7rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700">Ajustar</p>
-      <div class="qty-stepper">
-        <button type="button" id="q-minus" ${editarQtd ? '' : 'disabled'}>−</button>
-        <div class="qty-delta" id="q-delta-lbl">0</div>
-        <button type="button" id="q-plus" ${editarQtd ? '' : 'disabled'}>+</button>
-      </div>
-      <div class="qty-pair">
-        <label>Nova quantidade
-          <input id="q-nova" inputmode="decimal" value="${escapeAttr(fmtMoney2(it.qtd_atual))}" ${editarQtd ? '' : 'disabled'} />
-        </label>
-        <div id="q-diff" class="diff-box">Diferença: 0</div>
-      </div>
-      <label class="qty-obs">Observação (opcional)
-        <input id="q-obs" maxlength="120" placeholder="Contagem de prateleira" ${editarQtd ? '' : 'disabled'} />
-      </label>
       ${!desktop ? `<div class="qty-sticky-save"><button type="button" class="btn primary" id="btn-salvar-contagem">Salvar contagem</button></div>` : ''}
     </div>
     ${(exibeAbaManage(it)) ? (() => {
@@ -2927,7 +3140,7 @@ function renderDetalhe() {
       const vendaValor = state.isNovo ? it.prc_venda : it.prc_venda_manage;
       const custoValor = state.isNovo ? it.prc_custo : it.prc_custo_manage;
       return `
-    <div class="tab-pane" data-pane="manage" hidden>
+    <div class="tab-pane" data-pane="manage" hidden><div class="pf-card">
       <div class="qty-hero">
         <span>Quantidade no Manage</span>
         <strong id="q-manage-hero">${semProduto ? 'Sem cadastro no Manage' : `${fmtNum(qtdBase)} ${uni}`}</strong>
@@ -2956,14 +3169,17 @@ function renderDetalhe() {
         ? 'A sincronização está ligada. O preço muda na aba Preços e grava no Clipp e no Manage.'
         : 'A sincronização está desligada. Quantidade e preços desta aba alteram só o Manage.'}</p>
       ${semProduto ? '<p class="hint">Este produto ainda não está no Manage.</p>' : ''}
-    </div>`;
+    </div></div>`;
     })() : ''}
     ${!state.isNovo ? `
     <div class="tab-pane" data-pane="fiscal" hidden>
-      <div id="trib-host" class="trib-host"><p class="hint">Carregando última entrada e parâmetros…</p></div>
-      <div id="ref-host" class="trib-host" style="margin-top:1rem"></div>
+      <div class="pf-card"><div id="trib-host" class="trib-host"><p class="hint">Carregando última entrada e parâmetros…</p></div></div>
+      <div class="pf-card"><div id="ref-host" class="trib-host"></div></div>
+    </div>
+    <div class="tab-pane" data-pane="historico" hidden>
+      <div id="pf-hist-host"><p class="hint">Carregando…</p></div>
     </div>` : ''}
-    <div class="tab-pane" data-pane="controle" hidden>
+    <div class="tab-pane" data-pane="controle" hidden><div class="pf-card">
       ${showGrade ? `
         <h3 class="section-title">Grade (cor / tamanho)</h3>
         <div class="form-grid">
@@ -2999,11 +3215,14 @@ function renderDetalhe() {
           </tbody>
         </table>
       ` : ''}
+    </div></div>
+    </div>
     </div>
     ${desktop ? `
-    <div class="ficha-aside-actions">
-      <button type="button" class="btn" id="btn-cancelar-produto-aside">Cancelar</button>
-      <button type="button" class="btn primary" id="btn-salvar-produto-aside">Salvar contagem</button>
+    <div class="pf-card pf-rodape ficha-aside-actions">
+      <span class="pf-rodape-info">${state.isNovo ? 'Cadastro novo' : (ex.dt_cadastro ? `Cadastrado em ${escapeHtml(fmtDate(ex.dt_cadastro))}` : '')}</span>
+      <button type="button" class="btn" id="btn-cancelar-produto-rodape">Cancelar</button>
+      <button type="button" class="btn primary" id="btn-salvar-produto-aside">${state.isNovo ? 'Cadastrar produto' : 'Salvar alterações'}</button>
     </div>` : ''}
   `;
 
@@ -3015,6 +3234,7 @@ function renderDetalhe() {
         p.hidden = p.dataset.pane !== tab.dataset.tab;
       });
       if (tab.dataset.tab === 'fiscal' || tab.dataset.tab === 'tributos' || tab.dataset.tab === 'reforma') loadTributosProduto(it, editarFicha);
+      if (tab.dataset.tab === 'historico') carregarHistoricoFicha(it);
     });
   });
 
@@ -3165,6 +3385,26 @@ function renderDetalhe() {
     if (Number(it.qtd_reserv) > 0) window.Condicionais?.abrirDoProduto(it.id_identificador);
   });
   $('#btn-historico-prod')?.addEventListener('click', () => abrirHistoricoProduto(it));
+  $('#btn-cancelar-produto-rodape')?.addEventListener('click', () => $('#btn-cancelar-produto')?.click());
+  $('#pf-obs-editar')?.addEventListener('click', () => {
+    $('#estoque-detalhe .tab[data-tab="ficha"]')?.click();
+    const obs = $('#f-obs');
+    obs?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    obs?.focus();
+  });
+  const recalcularMargens = () => {
+    const venda = parseBrMoney($('#p-venda')?.value);
+    const custoEl = $('#p-custo');
+    const custo = custoEl && !custoEl.classList.contains('masked') ? parseBrMoney(custoEl.value) : Number(it.prc_custo || 0);
+    if ($('#p-margem')) $('#p-margem').textContent = verCusto ? fmtMargemVenda(venda, custo) : '—';
+    if ($('#p-markup')) $('#p-markup').textContent = fmtMargem(venda, custo).replace('.', ',');
+    const atac = parseBrMoney($('#p-atacado')?.value);
+    if ($('#p-margem-atacado')) $('#p-margem-atacado').textContent = atac ? fmtMargemVenda(atac, custo) : '—';
+  };
+  ['#p-venda', '#p-custo', '#p-atacado'].forEach((sel) => $(sel)?.addEventListener('input', recalcularMargens));
+  recalcularMargens();
+  preencherSubgruposFicha(it);
+  $('#f-grupo')?.addEventListener('change', () => preencherSubgruposFicha({ ...it, id_grupo: Number($('#f-grupo').value) || null, extras: { ...(it.extras || {}), id_subgrupo: Number($('#f-subgrupo')?.value) || null } }));
   $('#btn-novo-grupo')?.addEventListener('click', async () => {
     const nome = await showPrompt({ message: 'Nome do novo grupo:' });
     if (!nome) return;
@@ -4548,6 +4788,28 @@ function textoUltimaAlteracao(u) {
 function fmtMoney(n) {
   return Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
+/** Margem sobre a venda: (venda − custo) / venda. */
+function fmtMargemVenda(venda, custo) {
+  const v = Number(venda || 0);
+  const c = Number(custo || 0);
+  if (!v || !c) return '—';
+  return `${(((v - c) / v) * 100).toFixed(1).replace('.', ',')}%`;
+}
+function fmtNum3(n) {
+  return Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function haQuantoTempo(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const hoje = new Date();
+  const dias = Math.round((Date.UTC(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()) - Date.UTC(+m[1], +m[2] - 1, +m[3])) / 86400000);
+  if (dias <= 0) return 'hoje';
+  if (dias === 1) return 'ontem';
+  if (dias < 60) return `há ${dias} dias`;
+  if (dias < 730) return `há ${Math.floor(dias / 30.44)} meses`;
+  return `há ${Math.floor(dias / 365.25)} anos`;
+}
+
 function fmtMargem(venda, custo) {
   const v = Number(venda || 0);
   const c = Number(custo || 0);
@@ -4633,7 +4895,18 @@ window.Compras?.init({
 });
 
 window.Condicionais?.init({ api });
-window.Clientes?.init({ api, showMsg, escapeHtml, getUsuario: () => state.usuario });
+window.Clientes?.init({
+  api,
+  showMsg,
+  escapeHtml,
+  getUsuario: () => state.usuario,
+  servicosAtivo: () => podeServicos(),
+  novaOs: async (idCliente) => {
+    if (!podeServicos()) return;
+    window.Servicos?.novaParaCliente?.(idCliente);
+    await showPage('servicos');
+  },
+});
 window.CentralOfertas?.init({ api, showMsg, escapeHtml });
 window.Servicos?.init({ api, showMsg, escapeHtml, getUsuario: () => state.usuario, servicosAtivo: () => podeServicos() });
 window.Gondola?.init({
@@ -4741,6 +5014,7 @@ window.gestorHardwareBack = () => {
   }
   if (window.ImportacaoNfe?.handleBack?.()) return true;
   if (window.Servicos?.handleBack?.()) return true;
+  if (window.Clientes?.handleBack?.()) return true;
   for (const pagina of ['servicos', 'relatorios', 'condicionais', 'clientes', 'central-ofertas', 'preferencias']) {
     const el = $(`#page-${pagina}`);
     if (el && !el.hidden) {

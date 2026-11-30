@@ -7,6 +7,7 @@ const {
   saveAppConfig,
   loadUsersConfig,
   saveUsersConfig,
+  getUsersPath,
   MODULOS,
   ensureModulos,
   fullPermissoes,
@@ -39,7 +40,9 @@ const {
   releaseDatabase,
   resumeDatabase,
   nextGenId,
+  withTransaction,
 } = require('./db');
+const estoqueFicha = require('./estoque-ficha');
 const {
   AUDIT_TABLE,
   ensureAuditSchema,
@@ -93,8 +96,59 @@ function listaLogin(usuarios, req) {
 }
 
 router.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'gestor-estoque', version: '1.0.0' });
+  // "base": impressão da base aberta. O painel recarrega quando ela muda (troca de banco no serviço).
+  let base = '';
+  try { base = auth.escopoBase(); } catch { /* sem configuração */ }
+  res.json({ ok: true, service: 'gestor-estoque', version: '1.0.0', base });
 });
+
+/**
+ * Reinicia a conexão geral depois de testar/salvar o banco no serviço: esquece tudo o que foi lido
+ * da base anterior. A próxima consulta refaz o schema, as tabelas e os usuários a partir da base nova.
+ */
+function reiniciarConexaoGeral() {
+  require('./db').resetarCaches();
+  for (const mod of ['./importacao-notas', './importacao-gravar']) {
+    try { require(mod).limparCache(); } catch { /* módulo sem cache */ }
+  }
+  try { require('./compras-dfe').trocarBase(); } catch { /* sem consulta de compras */ }
+  auth.limparCachesBase();
+}
+
+/** Usuários do painel desta base: cria os que estão em TB_FUNCIONARIO e ainda não estão no arquivo dela. */
+async function sincronizarUsuariosDaBase(db, appCfg) {
+  const usersCfg = loadUsersConfig(appCfg);
+  const rows = await query(
+    db,
+    `SELECT ID_FUNCIONARIO, NOME, STATUS
+     FROM TB_FUNCIONARIO
+     WHERE STATUS = 'A' OR STATUS IS NULL OR ID_FUNCIONARIO = 0
+     ORDER BY NOME`
+  );
+  const byId = new Map(usersCfg.usuarios.map((u) => [Number(u.id), u]));
+  let changed = false;
+  for (const r of rows) {
+    const id = Number(r.ID_FUNCIONARIO);
+    const nome = String(r.NOME || '').trim();
+    if (!byId.has(id)) {
+      usersCfg.usuarios.push({
+        id,
+        nome,
+        supervisor: id === 0,
+        permissoes: id === 0 ? fullPermissoes() : ensureModulos({}),
+      });
+      changed = true;
+    } else {
+      const u = byId.get(id);
+      if (u.nome !== nome && !u.supervisor) {
+        u.nome = nome;
+        changed = true;
+      }
+    }
+  }
+  if (changed) saveUsersConfig(appCfg, usersCfg);
+  return rows;
+}
 
 router.get('/network', (_req, res) => {
   const os = require('os');
@@ -289,6 +343,7 @@ router.post('/config', somenteServidorLocal, (req, res) => {
     },
   };
   saveAppConfig(next);
+  if (getUsersPath(current) !== getUsersPath(next)) reiniciarConexaoGeral();
   const { rtc, password, ...publico } = next;
   res.json({ ok: true, config: { ...publico, rtcUrl: rtc?.url || '' } });
 });
@@ -308,11 +363,18 @@ router.post('/connect', somenteServidorLocal, async (req, res) => {
       usa_manage: usaManageDoPedido(current, body),
     };
     saveAppConfig(cfg);
+    reiniciarConexaoGeral();
 
     const { db, fbVersion } = await connectSmart(cfg);
+    let usuariosBase = null;
     try {
       await ensureSchema(db);
       await refreshTables(db);
+      try {
+        usuariosBase = (await sincronizarUsuariosDaBase(db, cfg)).length;
+      } catch (errUsu) {
+        console.warn('Usuários da base:', errUsu.message);
+      }
       const emitenteRows = await query(
         db,
         `SELECT FIRST 1 NOME_FANTA, NOME, LOGO FROM TB_EMITENTE`
@@ -326,6 +388,7 @@ router.post('/connect', somenteServidorLocal, async (req, res) => {
         sistema: cfg.sistema,
         database: cfg.database,
         hasManagePro: hasTable('TB_ESTOQUE_2'),
+        usuarios: usuariosBase,
         emitente: {
           nome_fanta: String(e.NOME_FANTA || e.NOME || '').trim(),
           logo,
@@ -367,39 +430,7 @@ router.get('/emitente', async (_req, res) => {
 router.get('/funcionarios', async (req, res) => {
   try {
     const appCfg = loadAppConfig();
-    const usersCfg = loadUsersConfig(appCfg);
-    const rows = await withDb(async (db) =>
-      query(
-        db,
-        `SELECT ID_FUNCIONARIO, NOME, STATUS
-         FROM TB_FUNCIONARIO
-         WHERE STATUS = 'A' OR STATUS IS NULL OR ID_FUNCIONARIO = 0
-         ORDER BY NOME`
-      )
-    );
-
-    const byId = new Map(usersCfg.usuarios.map((u) => [Number(u.id), u]));
-    let changed = false;
-    for (const r of rows) {
-      const id = Number(r.ID_FUNCIONARIO);
-      const nome = String(r.NOME || '').trim();
-      if (!byId.has(id)) {
-        usersCfg.usuarios.push({
-          id,
-          nome,
-          supervisor: id === 0,
-          permissoes: id === 0 ? fullPermissoes() : ensureModulos({}),
-        });
-        changed = true;
-      } else {
-        const u = byId.get(id);
-        if (u.nome !== nome && !u.supervisor) {
-          u.nome = nome;
-          changed = true;
-        }
-      }
-    }
-    if (changed) saveUsersConfig(appCfg, usersCfg);
+    const rows = await withDb((db) => sincronizarUsuariosDaBase(db, appCfg));
 
     const pacoteEntrada = require('./licenca').situacao().pacote_entrada === true;
     const list = listaLogin(
@@ -426,8 +457,11 @@ function somenteSupervisor(req, res, next) {
   return res.status(403).json({ ok: false, error: 'Só o supervisor cadastra os usuários do painel.' });
 }
 
-router.get('/usuarios', somenteSupervisor, (req, res) => {
+router.get('/usuarios', somenteSupervisor, async (req, res) => {
   const appCfg = loadAppConfig();
+  try {
+    await withDb((db) => sincronizarUsuariosDaBase(db, appCfg));
+  } catch { /* sem base agora: mostra o que já está no arquivo */ }
   const cfg = loadUsersConfig(appCfg);
   res.json({ ok: true, usuarios: cfg.usuarios.map(publicUser), modulos: MODULOS });
 });
@@ -545,6 +579,7 @@ function mapProdutoRow(r) {
     cor: String(r.COR || '').trim(),
     tamanho: String(r.TAMANHO || '').trim(),
     status: String(r.STATUS || 'A').trim().toUpperCase() === 'I' ? 'I' : 'A',
+    qtd_minim: Number(r.QTD_MINIM || 0),
   };
 }
 
@@ -854,6 +889,9 @@ router.get('/estoque', LER_ESTOQUE, async (req, res) => {
       if (String(req.query.condicional || '') === '1') {
         where.push('COALESCE(P.QTD_RESERV, 0) > 0');
       }
+      if (String(req.query.minimo || '') === '1') {
+        where.push('COALESCE(P.QTD_MINIM, 0) > 0 AND COALESCE(P.QTD_ATUAL, 0) < P.QTD_MINIM');
+      }
       const campoFiltro = String(req.query.campo || '');
       const opFiltro = String(req.query.op || '');
       const lerFiltro = (nome) => {
@@ -894,7 +932,7 @@ router.get('/estoque', LER_ESTOQUE, async (req, res) => {
           G.DESCRICAO AS GRUPO, E.UNI_MEDIDA, E.PRC_VENDA, E.PRC_CUSTO,
           P.QTD_ATUAL, P.QTD_RESERV, P.COD_BARRA AS COD_BARRAS, P.REFERENCIA, P.DESC_CMPL,
           E.GRADE_SERIE, P.CONTROLA_LOTE_VENDA, P.ID_NIVEL1, P.ID_NIVEL2,
-          N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO, E.STATUS
+          N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO, E.STATUS, P.QTD_MINIM
         FROM ${t.estoque} E
         JOIN ${t.identificador} I ON I.ID_ESTOQUE = E.ID_ESTOQUE
         JOIN ${t.produto} P ON P.ID_IDENTIFICADOR = I.ID_IDENTIFICADOR
@@ -913,7 +951,7 @@ router.get('/estoque', LER_ESTOQUE, async (req, res) => {
             G.DESCRICAO AS GRUPO, E.UNI_MEDIDA, E.PRC_VENDA, E.PRC_CUSTO,
             P.QTD_ATUAL, P.QTD_RESERV, P.COD_BARRA AS COD_BARRAS, P.REFERENCIA, P.DESC_CMPL,
             E.GRADE_SERIE, P.CONTROLA_LOTE_VENDA, P.ID_NIVEL1, P.ID_NIVEL2,
-            N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO, E.STATUS
+            N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO, E.STATUS, P.QTD_MINIM
           FROM ${t.estoque} E
           JOIN ${t.identificador} I ON I.ID_ESTOQUE = E.ID_ESTOQUE
           JOIN ${t.produto} P ON P.ID_IDENTIFICADOR = I.ID_IDENTIFICADOR
@@ -1069,7 +1107,7 @@ router.get('/estoque/:idIdentificador', LER_ESTOQUE, async (req, res) => {
           G.DESCRICAO AS GRUPO, E.UNI_MEDIDA, E.PRC_VENDA, E.PRC_CUSTO,
           P.QTD_ATUAL, P.QTD_RESERV, P.COD_BARRA AS COD_BARRAS, P.REFERENCIA, P.DESC_CMPL,
           E.GRADE_SERIE, P.CONTROLA_LOTE_VENDA, P.ID_NIVEL1, P.ID_NIVEL2,
-          N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO, E.STATUS
+          N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO, E.STATUS, P.QTD_MINIM
         FROM ${t.estoque} E
         JOIN ${t.identificador} I ON I.ID_ESTOQUE = E.ID_ESTOQUE
         JOIN ${t.produto} P ON P.ID_IDENTIFICADOR = I.ID_IDENTIFICADOR
@@ -1081,6 +1119,12 @@ router.get('/estoque/:idIdentificador', LER_ESTOQUE, async (req, res) => {
       );
       if (!rows.length) return null;
       const item = mapProdutoRow(rows[0]);
+      try {
+        item.extras = await estoqueFicha.ler(db, t, id);
+      } catch (e) {
+        console.warn('Extras do produto:', e.message);
+        item.extras = null;
+      }
       try {
         const fiscal = await importacaoNotas.getProdutoFiscal(id);
         if (fiscal) {
@@ -1155,7 +1199,35 @@ router.get('/estoque/:idIdentificador', LER_ESTOQUE, async (req, res) => {
       return item;
     });
     if (!data) return res.json({ ok: false, error: 'Produto não encontrado.' });
+    if (data.extras && !auth.podeVerCusto(req.usuario)) data.extras.prc_medio = null;
     res.json({ ok: true, item: ocultarCusto(req, data) });
+  } catch (err) {
+    res.json({ ok: false, error: err.message });
+  }
+});
+
+router.get('/estoque-subgrupos', LER_ESTOQUE, async (_req, res) => {
+  try {
+    res.json({ ok: true, subgrupos: await withDb((db) => estoqueFicha.subgrupos(db)) });
+  } catch (err) {
+    res.json({ ok: false, error: err.message, subgrupos: [] });
+  }
+});
+
+/** Campos da ficha nova (observação, mínimo, atacado, comissão, peso, subgrupo). Chamada depois do salvar normal. */
+router.put('/estoque/:idIdentificador/extras', exigirModulo('estoque', 'importacao'), async (req, res) => {
+  try {
+    const id = Number(req.params.idIdentificador);
+    if (!Number.isInteger(id) || id <= 0) throw new Error('Produto inválido.');
+    const niveis = {
+      ficha: auth.nivel(req.usuario, 'estoque', 'ficha'),
+      precos: auth.nivel(req.usuario, 'estoque', 'precos'),
+      quantidades: auth.nivel(req.usuario, 'estoque', 'quantidades'),
+    };
+    const out = await withDb((db, appCfg) => withTransaction(db, (tx) => (
+      estoqueFicha.gravar(tx, [activeTargets(appCfg)[0]], id, req.body || {}, niveis)
+    )));
+    res.json({ ok: true, ...out });
   } catch (err) {
     res.json({ ok: false, error: err.message });
   }
@@ -2440,7 +2512,13 @@ router.get('/importacao/notas', async (req, res) => {
     }
     let confirmadas = importacaoStaging.listSessoesConfirmadas();
     if (cnpjBase) confirmadas = confirmadas.filter(daBase);
-    res.json({ ok: true, notas, sessoes, confirmadas });
+    let resumo = null;
+    if (req.query.resumo === '1') {
+      try {
+        resumo = await importacaoNotas.resumoMes();
+      } catch { /* cartões ficam vazios */ }
+    }
+    res.json({ ok: true, notas, sessoes, confirmadas, resumo });
   } catch (err) {
     res.json({ ok: false, error: err.message, notas: [], sessoes: [] });
   }
@@ -3504,6 +3582,19 @@ router.get('/clientes/cidades', VER_CLIENTE, async (req, res) => {
     res.json({ ok: true, itens: await clientes.cidades(req.query.q || '', req.query.uf || '') });
   } catch (err) {
     res.json({ ok: false, error: err.message, itens: [] });
+  }
+});
+
+router.get('/clientes/:id/resumo', VER_CLIENTE, async (req, res) => {
+  try {
+    let servicos = false;
+    try {
+      servicos = require('./licenca').situacao().servicos?.ativo === true
+        && require('./auth').temAcesso(req.usuario, 'servicos');
+    } catch { /* sem licença de serviços, a ficha segue sem as O.S */ }
+    res.json({ ok: true, ...(await clientes.resumo(req.params.id, { servicos })) });
+  } catch (err) {
+    res.json({ ok: false, error: err.message });
   }
 });
 

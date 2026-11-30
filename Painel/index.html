@@ -15,7 +15,9 @@
   <link rel="stylesheet" href="styles.css?v=310" />
   <link rel="stylesheet" href="dashboard.css?v=3" />
   <link rel="stylesheet" href="os.css?v=9" />
-  <link rel="stylesheet" href="importacao-nfe.css?v=257" />
+  <link rel="stylesheet" href="clientes.css?v=2" />
+  <link rel="stylesheet" href="estoque.css?v=5" />
+  <link rel="stylesheet" href="importacao-nfe.css?v=258" />
 </head>
 <body>
   <div id="app">
@@ -373,7 +375,9 @@
                   <select id="estoque-grupo-filtro" class="toolbar-select-plain est-curto" title="Grupo">
                     <option value="">Grupo</option>
                   </select>
-                  <button type="button" id="btn-filtro-condicional" class="btn small btn-compacto">Com condicional</button>
+                  <button type="button" id="btn-filtro-condicional" class="btn small btn-compacto">Em condicional</button>
+                  <button type="button" id="btn-filtro-minimo" class="btn small btn-compacto" aria-pressed="false">Abaixo do mínimo</button>
+                  <button type="button" id="btn-mais-filtros" class="btn small btn-compacto" aria-expanded="false">Mais filtros</button>
                 </div>
                 <div class="estoque-toolbar-row estoque-filtro-cond">
                   <select id="estoque-filtro-campo" class="est-curto" title="Campo do filtro">
@@ -565,8 +569,37 @@
           <div id="imp-nf-chrome" class="imp-nf-chrome" hidden></div>
 
           <div id="imp-view-inicio">
-            <div class="imp-home-toolbar">
-              <div class="imp-filtro-datas">
+            <div class="imp-home-head">
+              <div class="imp-home-spacer"></div>
+              <div class="imp-home-acoes">
+                <button type="button" class="btn" id="imp-btn-params">Parâmetros</button>
+                <button type="button" class="btn" id="imp-btn-manual">Lançamento manual</button>
+                <button type="button" class="btn primary" id="imp-btn-nova">+ Nova nota</button>
+              </div>
+            </div>
+            <div class="imp-kpis" id="imp-kpis"></div>
+            <section class="imp-card-panel">
+              <header class="imp-card-panel-head">
+                <h3>Em conferência</h3>
+                <span class="hint">Continue de onde parou. Ninguém perde o que já foi conferido.</span>
+              </header>
+              <div id="imp-sessoes-lista"></div>
+            </section>
+            <section class="imp-card-panel">
+              <header class="imp-card-panel-head imp-notas-head">
+                <h3>Notas cadastradas</h3>
+                <div class="imp-periodo" id="imp-periodo">
+                  <button type="button" class="imp-chip-btn active" data-periodo="mes">Este mês</button>
+                  <button type="button" class="imp-chip-btn" data-periodo="hoje">Hoje</button>
+                  <button type="button" class="imp-chip-btn" data-periodo="7d">7 dias</button>
+                  <button type="button" class="imp-chip-btn" data-periodo="periodo">Período…</button>
+                </div>
+                <label class="imp-busca">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                  <input type="search" id="imp-filtro-busca" placeholder="Nº da nota ou fornecedor" autocomplete="off" />
+                </label>
+              </header>
+              <div class="imp-filtro-datas" id="imp-filtro-periodo" hidden>
                 <label class="imp-filtro-date">De <input type="date" id="imp-filtro-de" /></label>
                 <label class="imp-filtro-date">Até <input type="date" id="imp-filtro-ate" /></label>
                 <label class="imp-filtro-campo">Data
@@ -575,56 +608,63 @@
                     <option value="emissao">Emissão</option>
                   </select>
                 </label>
-                <label class="imp-filtro-grow">Nº NF <input type="search" id="imp-filtro-nnf" placeholder="Número" inputmode="numeric" autocomplete="off" /></label>
-                <label class="imp-filtro-grow">Fornecedor <input type="search" id="imp-filtro-forn" placeholder="Nome ou CNPJ" autocomplete="off" /></label>
-                <div class="imp-filtro-btns">
-                  <button type="button" class="btn small" id="imp-btn-filtrar">Filtrar</button>
-                  <button type="button" class="btn small" id="imp-btn-hoje">Hoje</button>
-                </div>
+                <button type="button" class="btn small" id="imp-btn-filtrar">Filtrar</button>
               </div>
-              <div class="imp-home-acoes">
-                <button type="button" class="btn primary" id="imp-btn-nova">Nova nota</button>
-                <button type="button" class="btn" id="imp-btn-manual">Lançamento manual</button>
-              </div>
-            </div>
-            <div class="imp-sessoes-panel">
-              <h3>Em conferência</h3>
-              <div id="imp-sessoes-lista"></div>
-            </div>
-            <div class="imp-sessoes-panel">
-              <h3>Notas cadastradas no período</h3>
               <div id="imp-notas-lista"></div>
-            </div>
+            </section>
           </div>
 
           <div id="imp-view-consultar" hidden>
-            <div class="imp-sessao-toolbar">
-              <button type="button" class="btn" id="imp-voltar-lista">Voltar</button>
+            <div class="imp-home-head">
+              <div class="imp-home-spacer"></div>
+              <div class="imp-home-acoes">
+                <button type="button" class="btn" id="imp-voltar-lista">Voltar</button>
+              </div>
             </div>
-            <div class="imp-capture-card">
-              <h3>Consultar NF-e</h3>
-              <p class="hint">Informe a chave (44 dígitos). Com certificado, a consulta busca na SEFAZ; senão use o XML.</p>
-              <div class="imp-capture-row">
+            <div class="imp-nova-grid">
+              <section class="imp-nova-card is-main">
+                <div class="imp-nova-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M11 9v6M14 9v6M16.5 9v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
+                <h3>Chave de acesso</h3>
+                <p class="hint">Digite, cole ou fotografe o código de barras da DANFE. Com o certificado digital, a nota vem direto da SEFAZ.</p>
+                <label class="imp-nova-lbl" for="imp-chave">Chave (44 dígitos)</label>
                 <div class="search-field">
-                  <input id="imp-chave" type="text" name="nfe-chave" inputmode="numeric" maxlength="54"
-                    placeholder="Chave de acesso (44 dígitos)" autocomplete="off" data-1p-ignore="true" data-lpignore="true"
+                  <input id="imp-chave" type="text" name="nfe-chave" inputmode="numeric" maxlength="54" class="mono"
+                    placeholder="Chave de acesso" autocomplete="off" data-1p-ignore="true" data-lpignore="true"
                     aria-describedby="imp-chave-count" />
                   <button type="button" id="imp-limpar-chave" class="btn-clear-search" hidden title="Limpar chave" aria-label="Limpar chave">×</button>
                 </div>
-                <button type="button" id="imp-btn-scan-chave" class="btn icon-cam primary" title="Ler chave" aria-label="Ler chave">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.2 10.1 5.8A1.4 1.4 0 0 1 11.25 5.2h1.5a1.4 1.4 0 0 1 1.15.6L15 7.2h3.1A2.1 2.1 0 0 1 20.2 9.3v8.1A2.1 2.1 0 0 1 18.1 19.5H5.9A2.1 2.1 0 0 1 3.8 17.4V9.3A2.1 2.1 0 0 1 5.9 7.2H9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="13.1" r="3.05" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
-                </button>
-                <button type="button" id="imp-btn-consultar" class="btn primary">Consultar</button>
-              </div>
-              <p id="imp-chave-count" class="imp-chave-count" aria-live="polite">0 / 44 dígitos</p>
-              <div class="imp-actions-inline">
-                <label class="btn" style="cursor:pointer">
-                  Anexar XML
+                <p id="imp-chave-count" class="imp-chave-count" aria-live="polite">0 / 44 dígitos</p>
+                <div class="imp-nova-btns">
+                  <button type="button" id="imp-btn-scan-chave" class="btn" title="Ler chave" aria-label="Ler pela câmera"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M11 9v6M14 9v6M16.5 9v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg> Ler pela câmera</button>
+                  <button type="button" id="imp-btn-consultar" class="btn primary">Buscar na SEFAZ</button>
+                </div>
+                <button type="button" id="imp-btn-demo" class="btn small outline imp-btn-demo">Carregar demonstração</button>
+              </section>
+              <section class="imp-nova-card">
+                <div class="imp-nova-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5 M10 12l-2 2 2 2 M14 12l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg></div>
+                <h3>Arquivo XML</h3>
+                <p class="hint">O arquivo que o fornecedor manda por e-mail.</p>
+                <label class="imp-dropzone" id="imp-xml-drop">
                   <input type="file" id="imp-xml-file" accept=".xml,text/xml" hidden />
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5 M10 12l-2 2 2 2 M14 12l2 2-2 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+                  <strong id="imp-xml-drop-txt">Arraste o XML aqui</strong>
+                  <span class="hint">ou clique para escolher</span>
                 </label>
-                <button type="button" id="imp-btn-demo" class="btn">Carregar demonstração</button>
-              </div>
+              </section>
+              <section class="imp-nova-card">
+                <div class="imp-nova-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5 M9 13h6 M9 17h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg></div>
+                <h3>Lançamento manual</h3>
+                <p class="hint">Para nota em papel, nota de produtor ou quando o fornecedor não mandou o XML. Número, série, fornecedor e itens são preenchidos na conferência.</p>
+                <button type="button" class="btn imp-nova-full" id="imp-btn-manual-nova">Começar lançamento</button>
+              </section>
             </div>
+            <section class="imp-card-panel" id="imp-sefaz-panel" hidden>
+              <header class="imp-card-panel-head">
+                <h3>Notas disponíveis na SEFAZ</h3>
+                <span class="hint" id="imp-sefaz-status"></span>
+              </header>
+              <div id="imp-sefaz-lista"></div>
+            </section>
           </div>
 
           <div id="imp-view-params" hidden>
@@ -641,34 +681,57 @@
               <button type="button" class="btn" id="imp-btn-ver-pdf" title="Visualizar nota">DANFE</button>
               <button type="button" class="btn primary is-disabled" id="imp-btn-confirmar" aria-disabled="true">Gravar nota</button>
             </div>
-            <div class="imp-tabs" id="imp-tabs">
-              <button type="button" class="imp-tab active" data-tab="dados">Dados da NF</button>
-              <button type="button" class="imp-tab" data-tab="itens">Itens</button>
-              <button type="button" class="imp-tab" data-tab="financeiro">Financeiro</button>
-            </div>
-            <div id="imp-tab-dados" class="imp-tab-panel">
-              <div id="imp-sessao-resumo"></div>
-              <div id="imp-fornecedor-host"></div>
-            </div>
-            <div id="imp-tab-itens" class="imp-tab-panel" hidden>
-              <div class="list-panel-head imp-itens-head">
-                <span>Itens da nota</span>
-                <div class="imp-itens-filter">
-                  <button type="button" class="seg-btn active" id="imp-itens-todos">Todos</button>
-                  <button type="button" class="seg-btn" id="imp-itens-pendentes">Pendentes</button>
-                  <button type="button" class="seg-btn" id="imp-itens-verificados">Verificados</button>
-                </div>
-                <div class="imp-itens-actions">
-                  <button type="button" class="btn small" id="imp-btn-conferir-todos">Verificar todos</button>
-                  <button type="button" class="btn small" id="imp-btn-add-item" hidden>+ Item</button>
-                  <button type="button" class="seg-btn" id="imp-itens-sem-vinculo">Sem vínculo</button>
-                </div>
+            <div class="imp-sessao-card">
+              <div class="imp-tabs" id="imp-tabs">
+                <button type="button" class="imp-tab active" data-tab="dados">Dados da nota</button>
+                <button type="button" class="imp-tab" data-tab="fornecedor">Fornecedor</button>
+                <button type="button" class="imp-tab" data-tab="itens">Itens <span class="imp-tab-badge" id="imp-tab-itens-qtd">0</span></button>
+                <button type="button" class="imp-tab" data-tab="financeiro">Financeiro</button>
+                <button type="button" class="imp-tab" data-tab="conferir">Conferir e gravar</button>
               </div>
-              <div id="imp-itens-lista"></div>
+              <div id="imp-tab-dados" class="imp-tab-panel">
+                <div id="imp-sessao-resumo"></div>
+              </div>
+              <div id="imp-tab-fornecedor" class="imp-tab-panel" hidden>
+                <div id="imp-fornecedor-host"></div>
+              </div>
+              <div id="imp-tab-itens" class="imp-tab-panel" hidden>
+                <div class="imp-itens-head">
+                  <div class="imp-itens-head-top">
+                    <strong class="imp-itens-titulo">Itens da nota</strong>
+                    <span class="hint" id="imp-itens-progresso"></span>
+                  </div>
+                  <div class="imp-itens-progress"><div id="imp-itens-progress-bar"></div></div>
+                  <div class="imp-itens-filter">
+                    <button type="button" class="imp-chip-btn active" id="imp-itens-todos">Todos</button>
+                    <button type="button" class="imp-chip-btn" id="imp-itens-pendentes">Pendentes</button>
+                    <button type="button" class="imp-chip-btn" id="imp-itens-verificados">Conferidos</button>
+                    <button type="button" class="imp-chip-btn" id="imp-itens-sem-vinculo">Sem vínculo</button>
+                    <button type="button" class="imp-chip-btn" id="imp-itens-novos">Produtos novos</button>
+                  </div>
+                  <div class="imp-itens-actions">
+                    <label class="imp-busca imp-busca-item">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                      <input type="search" id="imp-itens-busca" placeholder="Buscar item" autocomplete="off" />
+                    </label>
+                    <button type="button" class="btn" id="imp-btn-conferir-todos">Conferir todos</button>
+                    <button type="button" class="btn" id="imp-btn-add-item" hidden>+ Item</button>
+                  </div>
+                </div>
+                <div class="imp-itens-cab" aria-hidden="true">
+                  <span>#</span><span>Na nota</span><span>No estoque</span><span>Qtd nota</span><span>Entra no estoque</span><span>Valor</span><span>Situação</span>
+                </div>
+                <div id="imp-itens-lista"></div>
+                <div id="imp-itens-atencao"></div>
+              </div>
+              <div id="imp-tab-financeiro" class="imp-tab-panel" hidden>
+                <div id="imp-fin-host"></div>
+              </div>
+              <div id="imp-tab-conferir" class="imp-tab-panel" hidden>
+                <div id="imp-conf-host"></div>
+              </div>
             </div>
-            <div id="imp-tab-financeiro" class="imp-tab-panel" hidden>
-              <div id="imp-fin-host"></div>
-            </div>
+            <div class="imp-rodape" id="imp-sessao-rodape"></div>
           </div>
 
           <div id="imp-view-item" hidden>
@@ -692,152 +755,278 @@
               <div id="cli-aniv-lista" class="cond-lista"></div>
             </section>
           </div>
-          <div id="cli-aba-cadastro" class="cond-split">
-            <section class="cond-col cond-col-lista">
-              <div class="cond-col-head">
+          <div id="cli-aba-cadastro" class="cli-split">
+            <section class="cli-lista-col" aria-label="Lista de clientes">
+              <div class="cli-lista-head">
                 <div>
                   <h2>Clientes</h2>
-                  <p class="hint">Busca por nome, apelido, CPF, CNPJ, telefone ou código.</p>
+                  <p class="cli-sub" id="cli-total"></p>
                 </div>
-                <button type="button" class="btn primary" id="cli-novo-btn">Novo</button>
+                <button type="button" class="btn primary" id="cli-novo-btn">+ Novo cliente</button>
               </div>
-              <label class="cond-filtro">Buscar
-                <input id="cli-busca" type="search" placeholder="Nome, CPF, CNPJ ou telefone" autocomplete="off" enterkeyhint="search" />
+              <label class="cli-f">Buscar
+                <input id="cli-busca" type="search" placeholder="Nome, apelido, CPF/CNPJ, telefone ou código" autocomplete="off" enterkeyhint="search" />
               </label>
-              <div class="cli-filtros">
-                <label class="cond-filtro">Situação
-                  <select id="cli-status">
-                    <option value="A">Ativos</option>
-                    <option value="I">Inativos</option>
-                    <option value="">Todos</option>
-                  </select>
-                </label>
-                <label class="cond-filtro">Pessoa
-                  <select id="cli-pessoa">
-                    <option value="">Todas</option>
-                    <option value="pf">Física</option>
-                    <option value="pj">Jurídica</option>
-                  </select>
-                </label>
+              <div class="cli-chips" role="group" aria-label="Filtros da lista">
+                <button type="button" class="cli-chip" data-status="A">Ativos</button>
+                <button type="button" class="cli-chip" data-status="I">Inativos</button>
+                <button type="button" class="cli-chip" data-status="">Todos</button>
+                <span class="cli-chip-sep" aria-hidden="true"></span>
+                <button type="button" class="cli-chip" data-pessoa="pf">Física</button>
+                <button type="button" class="cli-chip" data-pessoa="pj">Jurídica</button>
               </div>
-              <div id="cli-lista" class="cond-lista"></div>
+              <div id="cli-lista" class="cli-lista" role="list"></div>
             </section>
-            <section class="cond-col cond-col-painel">
-              <div id="cli-vazio" class="cond-vazio">
+
+            <section class="cli-ficha-col" aria-label="Ficha do cliente">
+              <div id="cli-vazio" class="cli-vazio">
                 <strong>Nenhum cliente aberto</strong>
-                <p>Escolha um na lista ou clique em Novo.</p>
+                <p>Escolha um na lista ou clique em Novo cliente.</p>
               </div>
-              <form id="cli-form" class="cond-form cli-cadastro" hidden onsubmit="return false">
-                <div class="cond-form-head">
-                  <h3 id="cli-titulo">Novo cliente</h3>
-                  <button type="button" class="btn small" id="cli-fechar">Fechar</button>
+
+              <form id="cli-form" class="cli-ficha" hidden onsubmit="return false">
+                <div class="cli-card cli-topo">
+                  <span class="cli-avatar cli-avatar-g" id="cli-avatar" aria-hidden="true"></span>
+                  <div class="cli-topo-txt">
+                    <div class="cli-topo-nome">
+                      <h3 id="cli-titulo">Novo cliente</h3>
+                      <span class="cli-pill" id="cli-pill-status" hidden></span>
+                    </div>
+                    <p id="cli-topo-sub"></p>
+                  </div>
+                  <div class="cli-topo-acoes">
+                    <button type="button" class="btn cli-btn-wa" id="cli-wa" hidden>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-12.6 7.3L3 21l2.2-5.2A8.4 8.4 0 1 1 21 11.5z"/></svg>
+                      WhatsApp
+                    </button>
+                    <button type="button" class="btn" id="cli-nova-os" hidden>Nova O.S</button>
+                    <button type="button" class="btn" id="cli-fechar">Fechar</button>
+                  </div>
                 </div>
-                <div class="cond-form-grid">
-                  <label class="full">Nome
-                    <input id="cli-nome" maxlength="60" required />
-                  </label>
-                  <label class="w-meio">Apelido
-                    <input id="cli-apelido" maxlength="40" placeholder="Como chamar na mensagem" />
-                  </label>
-                  <label class="w-sel">Situação
-                    <select id="cli-status-form">
-                      <option value="A">Ativo</option>
-                      <option value="I">Inativo</option>
-                    </select>
-                  </label>
-                  <label class="w-sel">Tipo
-                    <select id="cli-tipo"></select>
-                  </label>
-                  <label class="w-sel">Pessoa
-                    <select id="cli-pessoa-tipo">
-                      <option value="pf">Física</option>
-                      <option value="pj">Jurídica</option>
-                    </select>
-                  </label>
+
+                <div class="cli-obs-aviso" id="cli-obs-aviso" role="note" hidden>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12l-4 4H4z"/><path d="M16 20v-4h4"/><path d="M8 9h8M8 13h5"/></svg>
+                  <div><strong>Observação:</strong> <span id="cli-obs-texto"></span></div>
+                  <button type="button" class="cli-link" id="cli-obs-editar">Editar</button>
                 </div>
-                <div id="cli-bloco-pf" class="cond-form-grid">
-                  <label class="w-doc">CPF<input id="cli-cpf" maxlength="14" inputmode="numeric" placeholder="000.000.000-00" /></label>
-                  <label class="w-doc">Identidade<input id="cli-identidade" maxlength="16" /></label>
+
+                <div class="cli-resumo" id="cli-resumo" hidden></div>
+
+                <div class="cli-card cli-abas-card">
+                  <div class="cli-abas" role="tablist" aria-label="Seções do cadastro">
+                    <button type="button" role="tab" class="cli-aba" data-aba="dados">Dados gerais</button>
+                    <button type="button" role="tab" class="cli-aba" data-aba="end">Endereços</button>
+                    <button type="button" role="tab" class="cli-aba" data-aba="cont">Contatos</button>
+                    <button type="button" role="tab" class="cli-aba" data-aba="fin">Financeiro</button>
+                    <button type="button" role="tab" class="cli-aba" data-aba="hist">Histórico</button>
+                  </div>
+
+                  <div class="cli-aba-corpo">
+                    <div class="cli-painel" data-painel="dados" role="tabpanel">
+                      <div class="cli-card">
+                        <h4>Identificação</h4>
+                        <div class="cli-g cli-g6">
+                          <label class="cli-f s4">Nome completo *<input id="cli-nome" maxlength="60" required /></label>
+                          <label class="cli-f s2">Apelido (usado nas mensagens)<input id="cli-apelido" maxlength="40" /></label>
+                          <div class="cli-f s2">Pessoa
+                            <div class="cli-seg" role="group" aria-label="Tipo de pessoa">
+                              <button type="button" data-pessoa-tipo="pf" aria-pressed="true">Física</button>
+                              <button type="button" data-pessoa-tipo="pj" aria-pressed="false">Jurídica</button>
+                            </div>
+                            <input type="hidden" id="cli-pessoa-tipo" value="pf" />
+                          </div>
+                          <label class="cli-f s2">Situação
+                            <select id="cli-status-form">
+                              <option value="A">Ativo</option>
+                              <option value="I">Inativo</option>
+                            </select>
+                          </label>
+                          <label class="cli-f s2">Tipo de cliente<select id="cli-tipo"></select></label>
+                          <label class="cli-f s3">Vendedor<select id="cli-vendedor"></select></label>
+                          <label class="cli-f s3" id="cli-tabela-wrap">Tabela de preço<select id="cli-tabela"></select></label>
+                        </div>
+                      </div>
+
+                      <div class="cli-g2">
+                        <div class="cli-card" id="cli-bloco-pf">
+                          <h4>Documentos</h4>
+                          <div class="cli-g cli-g2c">
+                            <label class="cli-f">CPF<input id="cli-cpf" maxlength="14" inputmode="numeric" placeholder="000.000.000-00" /></label>
+                            <label class="cli-f">RG / Identidade<input id="cli-identidade" maxlength="16" /></label>
+                            <label class="cli-f">Nascimento<input id="cli-nascimento" type="date" /></label>
+                            <div class="cli-f">Idade<span class="cli-idade"><span id="cli-idade">—</span><span class="cli-pill cli-pill-aniv" id="cli-aniv-aviso" hidden></span></span></div>
+                            <label class="cli-f s-all">Naturalidade<input id="cli-natur" maxlength="30" /></label>
+                          </div>
+                        </div>
+                        <div class="cli-card" id="cli-bloco-pf-mais">
+                          <h4>Trabalho e família</h4>
+                          <div class="cli-g cli-g2c">
+                            <label class="cli-f">Profissão<input id="cli-profissao" maxlength="30" /></label>
+                            <label class="cli-f">Local de trabalho<input id="cli-local-trab" maxlength="40" /></label>
+                            <label class="cli-f">Renda mensal<input id="cli-renda" inputmode="decimal" placeholder="0,00" /></label>
+                            <label class="cli-f">Admissão<input id="cli-admissao" type="date" /></label>
+                            <label class="cli-f">Nome do pai<input id="cli-pai" maxlength="60" /></label>
+                            <label class="cli-f">Nome da mãe<input id="cli-mae" maxlength="60" /></label>
+                          </div>
+                        </div>
+                        <div class="cli-card" id="cli-bloco-pj" hidden>
+                          <h4>Documentos</h4>
+                          <div class="cli-g cli-g2c">
+                            <label class="cli-f">CNPJ<input id="cli-cnpj" maxlength="18" inputmode="numeric" placeholder="00.000.000/0000-00" /></label>
+                            <label class="cli-f">Nome fantasia<input id="cli-fantasia" maxlength="40" /></label>
+                            <label class="cli-f">Inscrição estadual<input id="cli-ie" maxlength="16" /></label>
+                            <label class="cli-f">Indicador de IE
+                              <select id="cli-ind-ie">
+                                <option value="">—</option>
+                                <option value="1">Contribuinte</option>
+                                <option value="2">Isento</option>
+                                <option value="9">Não contribuinte</option>
+                              </select>
+                            </label>
+                            <label class="cli-f">Inscrição municipal<input id="cli-im" maxlength="16" /></label>
+                            <label class="cli-f">Suframa<input id="cli-suframa" maxlength="9" /></label>
+                            <label class="cli-f">Data de abertura<input id="cli-abertura" type="date" /></label>
+                          </div>
+                        </div>
+                        <div class="cli-card" id="cli-bloco-pj-mais" hidden>
+                          <h4>Responsável</h4>
+                          <div class="cli-g cli-g2c">
+                            <label class="cli-f s-all">Sócio ou gerente<input id="cli-responsavel" maxlength="40" /></label>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="cli-card">
+                        <h4>Observações</h4>
+                        <div class="cli-g cli-g2c">
+                          <label class="cli-f s-all">Observação interna
+                            <textarea id="cli-obs" rows="4" maxlength="4000"></textarea>
+                            <span class="cli-dica">Aparece em destaque no topo da ficha. Não sai em nenhum documento.</span>
+                          </label>
+                          <label class="cli-f">Aviso ao vender
+                            <input id="cli-aviso" maxlength="100" />
+                            <span class="cli-dica">Campo Mensagem do cadastro do Clipp. Até 100 caracteres.</span>
+                          </label>
+                          <label class="cli-f">Informações complementares da NF-e
+                            <textarea id="cli-inf-nfe" rows="2" maxlength="200"></textarea>
+                            <span class="cli-dica">Até 200 caracteres. Vai na nota emitida para este cliente.</span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="cli-painel" data-painel="end" role="tabpanel" hidden>
+                      <div class="cli-card">
+                        <div class="cli-card-head"><h4>Principal</h4><span class="cli-pill cli-pill-azul">Usado na nota</span></div>
+                        <div class="cli-g cli-g6">
+                          <label class="cli-f s2">CEP<input id="cli-cep" maxlength="9" inputmode="numeric" placeholder="00000-000" /></label>
+                          <label class="cli-f s1">Tipo
+                            <select id="cli-end-tipo">
+                              <option value="">—</option>
+                              <option>Rua</option>
+                              <option>Avenida</option>
+                              <option>Travessa</option>
+                              <option>Alameda</option>
+                              <option>Praça</option>
+                              <option>Rodovia</option>
+                              <option>Estrada</option>
+                              <option>Fazenda</option>
+                              <option>Sítio</option>
+                              <option>Campo</option>
+                              <option>Aeroporto</option>
+                              <option>Residencial</option>
+                              <option>Viela</option>
+                              <option>Largo</option>
+                              <option>Quadra</option>
+                            </select>
+                          </label>
+                          <label class="cli-f s3">Logradouro<input id="cli-logradouro" maxlength="40" /></label>
+                          <label class="cli-f s1">Número<input id="cli-numero" maxlength="5" /></label>
+                          <label class="cli-f s2">Complemento<input id="cli-comple" maxlength="30" /></label>
+                          <label class="cli-f s3">Bairro<input id="cli-bairro" maxlength="35" /></label>
+                          <label class="cli-f s4 cli-cidade-wrap">Cidade<input id="cli-cidade" autocomplete="off" placeholder="Digite para buscar" /></label>
+                          <label class="cli-f s2">UF<select id="cli-uf"></select></label>
+                        </div>
+                      </div>
+                      <div id="cli-ends" class="cli-pilha"></div>
+                      <button type="button" class="btn small cli-add" id="cli-add-end">+ Adicionar endereço</button>
+                    </div>
+
+                    <div class="cli-painel" data-painel="cont" role="tabpanel" hidden>
+                      <div class="cli-card">
+                        <h4>Telefones e e-mails</h4>
+                        <div class="cli-g cli-g2c">
+                          <label class="cli-f">Celular / WhatsApp<input id="cli-celular" maxlength="15" inputmode="tel" /></label>
+                          <label class="cli-f">Residencial<input id="cli-residencial" maxlength="15" inputmode="tel" /></label>
+                          <label class="cli-f">Comercial<input id="cli-comercial" maxlength="15" inputmode="tel" /></label>
+                          <label class="cli-f">Fax<input id="cli-fax" maxlength="15" inputmode="tel" /></label>
+                          <label class="cli-f">E-mail<input id="cli-email" maxlength="70" type="email" /></label>
+                          <label class="cli-f">E-mail da NF-e<input id="cli-email-nfe" maxlength="70" type="email" /></label>
+                          <label class="cli-f">E-mail adicional<input id="cli-email-adic" maxlength="70" type="email" /></label>
+                          <label class="cli-f">Pessoa de contato<input id="cli-contato" maxlength="35" /></label>
+                        </div>
+                      </div>
+                      <div class="cli-card">
+                        <div class="cli-card-head"><h4>Outros contatos</h4><button type="button" class="btn small" id="cli-add-contato">+ Adicionar</button></div>
+                        <div id="cli-contatos" class="cli-pilha"></div>
+                      </div>
+                      <div class="cli-card">
+                        <div class="cli-card-head"><h4>Referências</h4><button type="button" class="btn small" id="cli-add-ref">+ Adicionar</button></div>
+                        <div id="cli-refs" class="cli-pilha"></div>
+                      </div>
+                    </div>
+
+                    <div class="cli-painel" data-painel="fin" role="tabpanel" hidden>
+                      <div class="cli-card">
+                        <h4>Crédito</h4>
+                        <div class="cli-g cli-g3c">
+                          <label class="cli-f">Limite de crédito<input id="cli-limite" inputmode="decimal" placeholder="0,00" /></label>
+                          <label class="cli-f">Melhor dia de vencimento<select id="cli-dia-vencto"></select></label>
+                          <label class="cli-f">Produtor rural
+                            <select id="cli-produtor">
+                              <option value="N">Não</option>
+                              <option value="S">Sim</option>
+                            </select>
+                          </label>
+                        </div>
+                        <div id="cli-credito-uso" class="cli-credito" hidden></div>
+                      </div>
+                      <div class="cli-card">
+                        <h4>Contas a receber em aberto</h4>
+                        <div id="cli-receber"></div>
+                        <p class="cli-dica">Só consulta. A baixa continua no Clipp.</p>
+                      </div>
+                    </div>
+
+                    <div class="cli-painel" data-painel="hist" role="tabpanel" hidden>
+                      <div class="cli-g-hist">
+                        <div class="cli-card">
+                          <h4>Últimas vendas</h4>
+                          <div id="cli-hist-vendas"></div>
+                        </div>
+                        <div class="cli-pilha">
+                          <div class="cli-card" id="cli-hist-os-card" hidden>
+                            <h4>Ordens de serviço</h4>
+                            <div id="cli-hist-os"></div>
+                          </div>
+                          <div class="cli-card">
+                            <h4>Pedidos e condicionais</h4>
+                            <div id="cli-hist-pedidos"></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <div id="cli-bloco-pj" class="cond-form-grid" hidden>
-                  <label class="w-cnpj">CNPJ<input id="cli-cnpj" maxlength="18" inputmode="numeric" placeholder="00.000.000/0000-00" /></label>
-                  <label class="w-meio">Nome fantasia<input id="cli-fantasia" maxlength="40" /></label>
-                  <label class="w-doc">Inscrição estadual<input id="cli-ie" maxlength="16" /></label>
-                  <label class="w-doc">Inscrição municipal<input id="cli-im" maxlength="16" /></label>
-                  <label class="w-num">Suframa<input id="cli-suframa" maxlength="9" /></label>
-                  <label class="w-sel">Indicador de IE
-                    <select id="cli-ind-ie">
-                      <option value="">—</option>
-                      <option value="1">Contribuinte</option>
-                      <option value="2">Isento</option>
-                      <option value="9">Não contribuinte</option>
-                    </select>
-                  </label>
+
+                <div class="cli-card cli-rodape">
+                  <span class="cli-rodape-info" id="cli-rodape-info"></span>
+                  <p class="cli-msg" id="cli-msg" role="status"></p>
+                  <div class="cli-rodape-acoes">
+                    <button type="button" class="btn" id="cli-cancelar">Cancelar</button>
+                    <button type="button" class="btn primary" id="cli-salvar">Salvar</button>
+                  </div>
                 </div>
-                <div class="cond-form-grid" id="cli-endereco">
-                  <label class="w-cep">CEP<input id="cli-cep" maxlength="9" inputmode="numeric" placeholder="00000-000" /></label>
-                  <label class="w-sel">Tipo do logradouro
-                    <select id="cli-end-tipo">
-                      <option value="">—</option>
-                      <option>Rua</option>
-                      <option>Avenida</option>
-                      <option>Travessa</option>
-                      <option>Alameda</option>
-                      <option>Praça</option>
-                      <option>Rodovia</option>
-                      <option>Estrada</option>
-                      <option>Fazenda</option>
-                      <option>Sítio</option>
-                      <option>Campo</option>
-                      <option>Aeroporto</option>
-                      <option>Residencial</option>
-                      <option>Viela</option>
-                      <option>Largo</option>
-                      <option>Quadra</option>
-                    </select>
-                  </label>
-                  <label class="full">Logradouro<input id="cli-logradouro" maxlength="40" /></label>
-                  <label class="w-num">Número<input id="cli-numero" maxlength="5" /></label>
-                  <label class="w-meio">Bairro<input id="cli-bairro" maxlength="35" /></label>
-                  <label class="w-meio">Complemento<input id="cli-comple" maxlength="30" /></label>
-                  <label class="w-uf">UF
-                    <select id="cli-uf"></select>
-                  </label>
-                  <label class="w-cidade">Cidade
-                    <input id="cli-cidade" autocomplete="off" placeholder="Digite para buscar" />
-                  </label>
-                </div>
-                <div id="cli-bloco-pf-mais" class="cond-form-grid">
-                  <label class="w-data">Nascimento<input id="cli-nascimento" type="date" /></label>
-                  <label class="w-meio">Profissão<input id="cli-profissao" maxlength="30" /></label>
-                  <label class="w-meio">Nome do pai<input id="cli-pai" maxlength="60" /></label>
-                  <label class="w-meio">Nome da mãe<input id="cli-mae" maxlength="60" /></label>
-                </div>
-                <div class="cond-form-grid">
-                  <label class="w-meio">Contato<input id="cli-contato" maxlength="35" /></label>
-                  <label class="w-fone">Celular<input id="cli-celular" maxlength="15" /></label>
-                  <label class="w-fone">Residencial<input id="cli-residencial" maxlength="15" /></label>
-                  <label class="w-fone">Comercial<input id="cli-comercial" maxlength="15" /></label>
-                  <label class="w-meio">E-mail<input id="cli-email" maxlength="70" /></label>
-                  <label class="w-meio">E-mail da NF-e<input id="cli-email-nfe" maxlength="70" /></label>
-                </div>
-                <h3 class="cli-sec">Outros endereços</h3>
-                <p class="hint">Cobrança e entrega, além do endereço principal.</p>
-                <div id="cli-ends"></div>
-                <button type="button" class="btn small" id="cli-add-end">Adicionar endereço</button>
-                <h3 class="cli-sec">Outros contatos</h3>
-                <div id="cli-contatos"></div>
-                <button type="button" class="btn small" id="cli-add-contato">Adicionar contato</button>
-                <h3 class="cli-sec">Referências</h3>
-                <div id="cli-refs"></div>
-                <button type="button" class="btn small" id="cli-add-ref">Adicionar referência</button>
-                <div class="banco-actions cli-salvar-acoes">
-                  <button type="button" class="btn" id="cli-cancelar">Cancelar</button>
-                  <button type="button" class="btn" id="cli-editar" hidden>Editar</button>
-                  <button type="button" class="btn primary" id="cli-salvar">Salvar</button>
-                </div>
-                <p class="hint" id="cli-aniv-aviso"></p>
-                <p class="hint" id="cli-msg"></p>
               </form>
             </section>
           </div>
@@ -1578,11 +1767,11 @@
   <div id="gond-impressao" aria-hidden="true"></div>
   <script src="hora.js?v=1"></script>
   <script src="vendor/zxing-browser.min.js?v=240"></script>
-  <script src="importacao-nfe.js?v=262"></script>
+  <script src="importacao-nfe.js?v=263"></script>
   <script src="compras.js?v=243"></script>
   <script src="importacao-auto.js?v=8"></script>
   <script src="condicionais.js?v=256"></script>
-  <script src="clientes.js?v=8"></script>
+  <script src="clientes.js?v=10"></script>
   <script src="contador.js?v=242"></script>
   <script src="exportar-tabela.js?v=6"></script>
   <script src="classificacao-ncm.js?v=11"></script>
@@ -1590,7 +1779,7 @@
   <script src="dashboard.js?v=269"></script>
   <script src="gondola.js?v=4"></script>
   <script src="central-ofertas.js?v=21"></script>
-  <script src="os.js?v=15"></script>
-  <script src="app.js?v=297"></script>
+  <script src="os.js?v=16"></script>
+  <script src="app.js?v=300"></script>
 </body>
 </html>

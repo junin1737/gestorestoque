@@ -491,7 +491,15 @@ function podeVerCusto(u) {
   return nivel(u, 'estoque', 'precos') === 'total' || temAcesso(u, 'importacao');
 }
 
+/** Troca de base: funcionário ativo e login MT eram da base anterior. As sessões já caem pelo escopo da base. */
+function limparCachesBase() {
+  ativos.clear();
+  tokensMt.clear();
+}
+
 module.exports = {
+  limparCachesBase,
+  escopoBase,
   login,
   logout,
   sessao,

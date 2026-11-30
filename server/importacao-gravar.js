@@ -1754,7 +1754,12 @@ async function reajustarPrecosVenda(itens, { usuario = 'Supervisor', idFuncionar
   };
 }
 
+function limparCache() {
+  nfCompraObsColumnCache = undefined;
+}
+
 module.exports = {
+  limparCache,
   gravarNfCompra, upsertEstTributosReforma, nfFinanceiroBloqueado, corrigirTransportadoresNf, ensureIdTransportador,
   reajustarPrecosVenda,
 };

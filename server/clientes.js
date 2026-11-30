@@ -1,6 +1,6 @@
 'use strict';
 
-const { withDb, withTransaction, query, nextGenId, columnExists, refreshTables } = require('./db');
+const { withDb, withTransaction, query, nextGenId, columnExists, refreshTables, hasTable } = require('./db');
 const { loadAppConfig, lerMensagemAniversario } = require('./config');
 const { sqlDate } = require('./datetime');
 
@@ -71,6 +71,103 @@ function status(v) {
 function idNum(v) {
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function valorNum(v) {
+  if (v == null || v === '') return 0;
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : 0;
+  let s = String(v).replace(/[^\d,.-]/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  if (!s) return 0;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) throw new Error('Valor inválido.');
+  return Math.round(n * 100) / 100;
+}
+
+function diaMes(v) {
+  if (v == null || v === '') return 0;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 31) throw new Error('Melhor dia de vencimento: use um dia de 1 a 31.');
+  return n;
+}
+
+/*
+ * Campos que nem toda versão do Clipp tem: cada um é lido e gravado só se a coluna existir.
+ * [coluna, chave na API, tipo, tamanho]
+ */
+const EXTRA_CLI = [
+  ['MENSAGEM', 'aviso_venda', 'txt', 100],
+  ['INF_COMPLE', 'inf_nfe', 'txt', 200],
+  ['EMAIL_ADIC', 'email_adic', 'txt', 70],
+  ['LIMITE', 'limite', 'valor'],
+  ['DT_MELHOR_VENCTO', 'dia_vencto', 'dia'],
+  ['PRODUTOR_RURAL', 'produtor_rural', 'sn'],
+  ['ID_FUNCIONARIO', 'id_vendedor', 'id'],
+  ['ID_TAB_PRECO', 'id_tab_preco', 'id'],
+];
+const EXTRA_PF = [
+  ['NATUR', 'naturalidade', 'txt', 30],
+  ['LOCAL_TRAB', 'local_trab', 'txt', 40],
+  ['RENDA', 'renda', 'valor'],
+  ['DATA_ADM', 'admissao', 'data'],
+];
+const EXTRA_PJ = [
+  ['SOC_GERENTE', 'responsavel', 'txt', 40],
+  ['DT_ABERTURA', 'abertura', 'data'],
+];
+/** A observação é BLOB sem conjunto de caracteres: sem o CAST para WIN1252 os acentos chegam quebrados. */
+const OBS_MAX = 4000;
+
+async function colunasDe(db, tabela) {
+  const rows = await query(db, `
+    SELECT TRIM(RDB$FIELD_NAME) AS C FROM RDB$RELATION_FIELDS WHERE RDB$RELATION_NAME = ?`, [tabela]);
+  return new Set(rows.map((r) => String(r.C || '').trim()));
+}
+
+async function esquema(db) {
+  return {
+    cli: await colunasDe(db, 'TB_CLIENTE'),
+    pf: await colunasDe(db, 'TB_CLI_PF'),
+    pj: await colunasDe(db, 'TB_CLI_PJ'),
+  };
+}
+
+function selectExtras(alias, defs, cols) {
+  return defs.filter(([c]) => cols.has(c)).map(([c]) => `, ${alias}.${c}`).join('');
+}
+
+function lerExtra(tipo, v) {
+  if (tipo === 'txt') return String(v ?? '').trim();
+  if (tipo === 'valor') return v == null ? 0 : Math.round(Number(v) * 100) / 100;
+  if (tipo === 'dia') return Number(v) > 0 ? Number(v) : null;
+  if (tipo === 'sn') return String(v || '').trim().toUpperCase() === 'S';
+  if (tipo === 'id') return v == null ? null : Number(v);
+  if (tipo === 'data') return dataCampo(v);
+  return v;
+}
+
+function valorExtra(tipo, v, tam) {
+  if (tipo === 'txt') return txt(v, tam);
+  if (tipo === 'valor') return valorNum(v);
+  if (tipo === 'dia') return diaMes(v);
+  if (tipo === 'sn') return v === true || v === 'true' || String(v).toUpperCase() === 'S' ? 'S' : 'N';
+  if (tipo === 'id') return idNum(v);
+  if (tipo === 'data') return dataIso(v);
+  return v ?? null;
+}
+
+/** UPDATE só com as colunas extras que existem nesta base e que vieram no corpo. */
+async function gravarExtras(tx, tabela, defs, cols, id, body) {
+  const usadas = defs.filter(([c, k]) => cols.has(c) && Object.prototype.hasOwnProperty.call(body, k));
+  if (!usadas.length) return;
+  if (tabela !== 'TB_CLIENTE') {
+    const tem = await query(tx, `SELECT 1 AS OK FROM ${tabela} WHERE ID_CLIENTE = ?`, [id]);
+    if (!tem.length) return;
+  }
+  await query(tx, `UPDATE ${tabela} SET ${usadas.map(([c]) => `${c} = ?`).join(', ')} WHERE ID_CLIENTE = ?`, [
+    ...usadas.map(([, k, tipo, tam]) => valorExtra(tipo, body[k], tam)),
+    id,
+  ]);
 }
 
 function montarFiltro(q, situacao, pessoa) {
@@ -148,7 +245,18 @@ async function listar({ q, status: situacao, pessoa } = {}) {
       LEFT JOIN TB_CIDADE_SIS CID ON CID.ID_CIDADE = C.ID_CIDADE
       ${filtro.where.length ? `WHERE ${filtro.where.join(' AND ')}` : ''}
       ORDER BY C.ID_CLIENTE DESC`, filtro.params);
-    return { itens: rows.map(mapLista), limite: 80 };
+    let total = rows.length;
+    if (rows.length >= 80) {
+      const cont = await query(db, `
+        SELECT COUNT(*) AS N
+        FROM TB_CLIENTE C
+        LEFT JOIN TB_CLI_PF PF ON PF.ID_CLIENTE = C.ID_CLIENTE
+        LEFT JOIN TB_CLI_PJ PJ ON PJ.ID_CLIENTE = C.ID_CLIENTE
+        LEFT JOIN GESTOR_CLI_APELIDO AP ON AP.ID_CLIENTE = C.ID_CLIENTE
+        ${filtro.where.length ? `WHERE ${filtro.where.join(' AND ')}` : ''}`, filtro.params);
+      total = Number(cont[0]?.N) || rows.length;
+    }
+    return { itens: rows.map(mapLista), limite: 80, total };
   });
 }
 
@@ -156,7 +264,23 @@ async function opcoes() {
   return withDb(async (db) => {
     const tipos = await query(db, `SELECT ID_TIPO, DESCRICAO FROM TB_CLI_TIPO_SIS ORDER BY DESCRICAO`);
     const enderecos = await query(db, `SELECT ID_TIPOEND, DESCRICAO FROM TB_CLI_END_TIPO_SIS ORDER BY ID_TIPOEND`);
+    let vendedores = [];
+    if (hasTable('TB_FUNCIONARIO')) {
+      const temStatus = await columnExists(db, 'TB_FUNCIONARIO', 'STATUS');
+      vendedores = await query(db, `
+        SELECT ID_FUNCIONARIO, NOME FROM TB_FUNCIONARIO
+        ${temStatus ? "WHERE COALESCE(TRIM(STATUS), 'A') <> 'I'" : ''}
+        ORDER BY NOME`);
+    }
+    let tabelas = [];
+    if (hasTable('TB_EST_TAB_PRECO')) {
+      tabelas = await query(db, `
+        SELECT ID_TAB_PRECO, DESCRICAO FROM TB_EST_TAB_PRECO
+        WHERE COALESCE(TRIM(STATUS), 'A') <> 'I' ORDER BY DESCRICAO`);
+    }
     return {
+      vendedores: vendedores.map((r) => ({ id: Number(r.ID_FUNCIONARIO), nome: String(r.NOME || '').trim() })),
+      tabelas: tabelas.map((r) => ({ id: Number(r.ID_TAB_PRECO), descricao: String(r.DESCRICAO || '').trim() })),
       tipos: tipos.map((r) => ({ id: Number(r.ID_TIPO), descricao: String(r.DESCRICAO || '').trim() })),
       enderecos: enderecos.map((r) => ({ id: Number(r.ID_TIPOEND), descricao: String(r.DESCRICAO || '').trim() })),
     };
@@ -220,6 +344,12 @@ function mapDetalhe(r, enderecos, contatos, referencias) {
     insc_municipal: String(r.INSC_MUNIC || '').trim(),
     suframa: String(r.INSC_SUFRAMA || '').trim(),
     ind_ie: String(r.IND_IE_DEST || '').trim(),
+    obs: String(r.OBS || '').trim(),
+    fax: [String(r.DDD_FAX || '').trim(), String(r.FONE_FAX || '').trim()].filter(Boolean).join(' '),
+    cadastro: dataCampo(r.DT_CADASTRO),
+    primeira_compra: dataCampo(r.DT_PRICOMP),
+    ultima_compra: dataCampo(r.DT_ULTCOMP),
+    ...Object.fromEntries([...EXTRA_CLI, ...EXTRA_PF, ...EXTRA_PJ].map(([c, k, tipo]) => [k, lerExtra(tipo, r[c])])),
     enderecos,
     contatos,
     referencias,
@@ -231,8 +361,15 @@ async function detalhe(id) {
   if (!codigo) throw new Error('Cliente inválido.');
   return withDb(async (db) => {
     await ensureApelido(db);
+    const cols = await esquema(db);
+    const obs = cols.cli.has('OBSERVACAO')
+      ? `, CAST(SUBSTRING(C.OBSERVACAO FROM 1 FOR ${OBS_MAX}) AS VARCHAR(${OBS_MAX}) CHARACTER SET WIN1252) AS OBS`
+      : '';
+    const fax = cols.cli.has('FONE_FAX') ? ', C.DDD_FAX, C.FONE_FAX' : '';
+    const datas = ['DT_CADASTRO', 'DT_PRICOMP', 'DT_ULTCOMP'].filter((c) => cols.cli.has(c)).map((c) => `, C.${c}`).join('');
     const rows = await query(db, `
-      SELECT C.ID_CLIENTE, C.NOME, C.STATUS, C.ID_TIPO, C.CONTATO, C.EMAIL_CONT, C.EMAIL_NFE,
+      SELECT C.ID_CLIENTE, C.NOME, C.STATUS, C.ID_TIPO, C.CONTATO, C.EMAIL_CONT, C.EMAIL_NFE${obs}${fax}${datas}
+             ${selectExtras('C', EXTRA_CLI, cols.cli)}${selectExtras('PF', EXTRA_PF, cols.pf)}${selectExtras('PJ', EXTRA_PJ, cols.pj)},
              C.DDD_CELUL, C.FONE_CELUL, C.DDD_RESID, C.FONE_RESID, C.DDD_COMER, C.FONE_COMER,
              C.END_CEP, C.END_TIPO, C.END_LOGRAD, C.END_NUMERO, C.END_BAIRRO, C.END_COMPLE, C.ID_CIDADE,
              CID.NOME AS CIDADE, CID.SIGLA_UF AS UF, AP.APELIDO,
@@ -377,6 +514,7 @@ function camposCliente(body) {
   const cel = fone(body.celular);
   const res = fone(body.residencial);
   const com = fone(body.comercial);
+  const fax = fone(body.fax);
   return {
     nome,
     status: status(body.status),
@@ -384,7 +522,8 @@ function camposCliente(body) {
     contato: txt(body.contato, 35),
     email: txt(body.email, 70),
     emailNfe: txt(body.email_nfe, 70),
-    cel, res, com,
+    cel, res, com, fax,
+    obs: body.obs == null ? undefined : (String(body.obs).replace(/\r\n/g, '\n').trim().slice(0, OBS_MAX) || null),
     cep: cep(body.cep),
     endTipo: txt(body.end_tipo, 15),
     logradouro: txt(body.logradouro, 40),
@@ -438,7 +577,17 @@ async function salvar(body) {
         id, ...valores, PAIS_BRASIL,
       ]);
     }
+    const cols = await esquema(tx);
     await gravarFilhos(tx, id, body || {}, docPf, docPj);
+    await gravarExtras(tx, 'TB_CLIENTE', EXTRA_CLI, cols.cli, id, body || {});
+    await gravarExtras(tx, 'TB_CLI_PF', EXTRA_PF, cols.pf, id, body || {});
+    await gravarExtras(tx, 'TB_CLI_PJ', EXTRA_PJ, cols.pj, id, body || {});
+    if (cols.cli.has('FONE_FAX') && Object.prototype.hasOwnProperty.call(body || {}, 'fax')) {
+      await query(tx, `UPDATE TB_CLIENTE SET DDD_FAX = ?, FONE_FAX = ? WHERE ID_CLIENTE = ?`, [dados.fax.ddd, dados.fax.numero, id]);
+    }
+    if (cols.cli.has('OBSERVACAO') && dados.obs !== undefined) {
+      await query(tx, `UPDATE TB_CLIENTE SET OBSERVACAO = CAST(? AS VARCHAR(${OBS_MAX})) WHERE ID_CLIENTE = ?`, [dados.obs, id]);
+    }
     await query(tx, `
       UPDATE OR INSERT INTO GESTOR_CLI_APELIDO (ID_CLIENTE, APELIDO)
       VALUES (?, ?)
@@ -548,7 +697,151 @@ async function aniversariantes() {
   });
 }
 
+const MODELOS_VENDA = { '55': 'NF-e', '65': 'NFC-e', GR: 'Gerencial', 1: 'Nota modelo 1' };
+
+/** Valor da venda como no dashboard, sem os impostos destacados (ST/IPI). */
+const SQL_VALOR_ITEM = `(COALESCE(I.VLR_TOTAL, 0) - COALESCE(I.VLR_DESC, 0) + COALESCE(I.VLR_FRETE, 0)
+  + COALESCE(I.VLR_SEGURO, 0) + COALESCE(I.VLR_DESPESA, 0))`;
+
+function reais(v) {
+  return Math.round((Number(v) || 0) * 100) / 100;
+}
+
+/**
+ * Resumo e histórico da ficha. Só leitura; cada bloco que falhar (tabela ausente nesta
+ * versão do Clipp) volta vazio sem derrubar os outros.
+ */
+async function resumo(id, { servicos = false } = {}) {
+  const codigo = idNum(id);
+  if (!codigo) throw new Error('Cliente inválido.');
+  return withDb(async (db) => {
+    const out = {
+      compras_12m: { valor: 0, vendas: 0 },
+      vendas: [],
+      receber: { disponivel: false, total: 0, vencido: 0, contas: [] },
+      os: [],
+      pedidos: [],
+    };
+    const tentar = async (fn) => {
+      try { await fn(); } catch (err) { console.warn('[clientes] resumo:', err.message); }
+    };
+    const semGrConvertida = hasTable('TB_GR_CONVERTIDO')
+      ? `AND NOT (UPPER(TRIM(N.NF_MODELO)) = 'GR' AND EXISTS (SELECT 1 FROM TB_GR_CONVERTIDO G WHERE G.ID_NFVENDA = N.ID_NFVENDA))`
+      : '';
+
+    if (hasTable('TB_NFVENDA') && hasTable('TB_NFV_ITEM')) {
+      await tentar(async () => {
+        const rows = await query(db, `
+          SELECT COUNT(DISTINCT N.ID_NFVENDA) AS VENDAS, SUM(${SQL_VALOR_ITEM}) AS VALOR
+          FROM TB_NFVENDA N
+          JOIN TB_NFV_ITEM I ON I.ID_NFVENDA = N.ID_NFVENDA
+          WHERE N.ID_CLIENTE = ? AND N.STATUS = 'E'
+            AND N.DT_EMISSAO >= DATEADD(-12 MONTH TO CURRENT_DATE)
+            ${semGrConvertida}`, [codigo]);
+        out.compras_12m = { valor: reais(rows[0]?.VALOR), vendas: Number(rows[0]?.VENDAS) || 0 };
+      });
+      await tentar(async () => {
+        const rows = await query(db, `
+          SELECT FIRST 8 N.ID_NFVENDA, N.DT_EMISSAO, TRIM(N.NF_MODELO) AS MODELO, N.NF_NUMERO,
+                 COUNT(*) AS ITENS, SUM(${SQL_VALOR_ITEM}) AS VALOR
+          FROM TB_NFVENDA N
+          JOIN TB_NFV_ITEM I ON I.ID_NFVENDA = N.ID_NFVENDA
+          WHERE N.ID_CLIENTE = ? AND N.STATUS = 'E'
+            ${semGrConvertida}
+          GROUP BY N.ID_NFVENDA, N.DT_EMISSAO, N.NF_MODELO, N.NF_NUMERO
+          ORDER BY N.DT_EMISSAO DESC, N.ID_NFVENDA DESC`, [codigo]);
+        out.vendas = rows.map((r) => ({
+          id: Number(r.ID_NFVENDA),
+          data: dataCampo(r.DT_EMISSAO),
+          documento: `${MODELOS_VENDA[String(r.MODELO || '').trim()] || String(r.MODELO || '').trim()} ${Number(r.NF_NUMERO) || Number(r.ID_NFVENDA)}`.trim(),
+          itens: Number(r.ITENS) || 0,
+          valor: reais(r.VALOR),
+        }));
+      });
+    }
+
+    if (hasTable('TB_CONTA_RECEBER')) {
+      await tentar(async () => {
+        /* Baixa T quita o título; P é parcial e abate do saldo. */
+        const temBaixa = hasTable('TB_CTAREC_BAIXA');
+        const pago = temBaixa
+          ? `COALESCE((SELECT SUM(COALESCE(B.VLR_RECEB, 0) + COALESCE(B.VLR_DESC, 0) - COALESCE(B.VLR_JURO, 0) - COALESCE(B.VLR_ACRESC, 0))
+               FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = C.ID_CTAREC AND TRIM(COALESCE(B.TIP_RECBTO, '')) = 'P'), 0)`
+          : '0';
+        const quitada = temBaixa
+          ? `AND NOT EXISTS (SELECT 1 FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = C.ID_CTAREC AND TRIM(COALESCE(B.TIP_RECBTO, '')) = 'T')`
+          : '';
+        const rows = await query(db, `
+          SELECT FIRST 30 C.ID_CTAREC, C.DOCUMENTO, C.HISTORICO, C.DT_VENCTO,
+                 COALESCE(C.VLR_CTAREC, 0) - ${pago} AS SALDO
+          FROM TB_CONTA_RECEBER C
+          WHERE C.ID_CLIENTE = ?
+            AND TRIM(COALESCE(C.TIP_CTAREC, '')) <> 'C'
+            ${quitada}
+            AND COALESCE(C.VLR_CTAREC, 0) - ${pago} > 0.009
+          ORDER BY C.DT_VENCTO`, [codigo]);
+        const hoje = dataCampo(new Date());
+        const contas = rows.map((r) => {
+          const venc = dataCampo(r.DT_VENCTO);
+          return {
+            id: Number(r.ID_CTAREC),
+            documento: String(r.DOCUMENTO || '').trim() || String(r.HISTORICO || '').trim(),
+            vencimento: venc,
+            valor: reais(r.SALDO),
+            vencida: !!venc && venc < hoje,
+          };
+        });
+        out.receber = {
+          disponivel: true,
+          contas,
+          total: reais(contas.reduce((s, c) => s + c.valor, 0)),
+          vencido: reais(contas.filter((c) => c.vencida).reduce((s, c) => s + c.valor, 0)),
+        };
+      });
+    }
+
+    if (servicos && hasTable('GESTOR_OS')) {
+      await tentar(async () => {
+        const temStatus = hasTable('GESTOR_OS_STATUS');
+        const rows = await query(db, `
+          SELECT FIRST 5 O.ID_OS, O.DT_EMISSAO, O.EQUIPAMENTO, O.CANCELADA
+                 ${temStatus ? ', S.DESCRICAO AS STATUS, S.FINAL' : ''}
+          FROM GESTOR_OS O
+          ${temStatus ? 'LEFT JOIN GESTOR_OS_STATUS S ON S.ID_STATUS = O.ID_STATUS' : ''}
+          WHERE O.ID_CLIENTE = ?
+          ORDER BY O.ID_OS DESC`, [codigo]);
+        out.os = rows.map((r) => ({
+          id: Number(r.ID_OS),
+          data: dataCampo(r.DT_EMISSAO),
+          equipamento: String(r.EQUIPAMENTO || '').trim(),
+          status: String(r.CANCELADA || '').trim() === 'S' ? 'Cancelada' : String(r.STATUS || '').trim(),
+          final: String(r.FINAL || '').trim() === 'S',
+        }));
+      });
+    }
+
+    if (hasTable('TB_PEDIDO_VENDA')) {
+      await tentar(async () => {
+        const temStatus = hasTable('TB_PED_VENDA_STATUS');
+        const rows = await query(db, `
+          SELECT FIRST 5 P.ID_PEDIDO, P.DT_PEDIDO ${temStatus ? ', S.DESCRICAO AS STATUS' : ''}
+          FROM TB_PEDIDO_VENDA P
+          ${temStatus ? 'LEFT JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS' : ''}
+          WHERE P.ID_CLIENTE = ?
+          ORDER BY P.ID_PEDIDO DESC`, [codigo]);
+        out.pedidos = rows.map((r) => ({
+          id: Number(r.ID_PEDIDO),
+          data: dataCampo(r.DT_PEDIDO),
+          status: String(r.STATUS || '').trim(),
+        }));
+      });
+    }
+    return out;
+  });
+}
+
 module.exports = {
+  resumo,
   montarFiltro,
   listar,
   opcoes,

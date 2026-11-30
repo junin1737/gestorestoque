@@ -2236,10 +2236,29 @@ const Servicos = (() => {
     return undefined;
   }
 
+  /** Pedida pela ficha do cliente: abre uma O.S nova já com o cliente escolhido. */
+  let clientePendente = null;
+  function novaParaCliente(idCliente) {
+    clientePendente = Number(idCliente) || null;
+  }
+
+  async function abrirPendente() {
+    const id = clientePendente;
+    clientePendente = null;
+    if (st.view === 'os' && st.os && st.sujo
+      && !(await confirmar('Abrir outra O.S?', 'A O.S que estava aberta tem alterações que ainda não foram gravadas.', { sim: 'Abrir nova', nao: 'Continuar nela' }))) {
+      renderOs();
+      return;
+    }
+    await abrirOs(0);
+    await escolherCliente(id);
+  }
+
   function onPageEnter() {
     const r = raizEl();
     if (!r) return;
     atualizarAcessoTecnicos().finally(() => {
+      if (clientePendente) { abrirPendente(); return; }
       if (st.view === 'os' && st.os) { renderOs(); return; }
       irPara(st.view === 'os' ? 'quadro' : st.view);
     });
@@ -2293,7 +2312,7 @@ const Servicos = (() => {
     return false;
   }
 
-  return { init, onPageEnter, montarConfigSaida, handleBack, montarMensagens };
+  return { init, onPageEnter, montarConfigSaida, handleBack, montarMensagens, novaParaCliente };
 })();
 
 window.Servicos = Servicos;

@@ -9,7 +9,9 @@ const dns = require('dns');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
+const net = require('net');
 const path = require('path');
+const tls = require('tls');
 const WebSocket = require('ws');
 const { getAppDataDir } = require('./config');
 const licenca = require('./licenca');
@@ -22,7 +24,12 @@ const MAX_CORPO = 12 * 1024 * 1024;
 const PING_MS = 25 * 1000;
 const SEM_PONG_MS = 70 * 1000;
 const ESPERA_MIN_MS = 2000;
-const ESPERA_MAX_MS = 60 * 1000;
+const ESPERA_MAX_MS = 30 * 1000;
+/** Tempo para abrir o túnel (DNS + conexão + TLS + resposta do servidor); redes de loja/4G podem ser lentas. */
+const ABERTURA_MS = 30 * 1000;
+/** Um tropeço isolado não vira aviso vermelho: só depois desta quantidade de falhas seguidas. */
+const FALHAS_PARA_AVISO = 2;
+const LOG_MAX_BYTES = 256 * 1024;
 const TIMEOUT_REQ_MS = 85 * 1000;
 const HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'te', 'trailer',
   'proxy-authorization', 'proxy-authenticate', 'content-length']);
@@ -50,7 +57,9 @@ let ultimoPong = 0;
 let espera = ESPERA_MIN_MS;
 const recebendo = new Map();
 const emAndamento = new Map();
-const estado = { conectado: false, desde: null, ultimo_erro: null, apelido: null };
+const estado = { conectado: false, desde: null, ultimo_erro: null, apelido: null, falhas: 0 };
+/** Últimos IPv4 que funcionaram: usados quando o DNS da loja falha ou demora. */
+let ipsBons = [];
 let timerApelido = null;
 
 function arquivoConfig() {
@@ -82,6 +91,17 @@ function salvarConfig(cfg) {
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, arquivoConfig());
   cfgCache = cfg;
+}
+
+/** Registro do acesso online (online.log na pasta de dados) para diagnosticar a rede da loja. */
+function registrar(msg) {
+  try {
+    const arq = path.join(getAppDataDir(), 'online.log');
+    try {
+      if (fs.statSync(arq).size > LOG_MAX_BYTES) fs.renameSync(arq, `${arq}.1`);
+    } catch { /* ainda não existe */ }
+    fs.appendFileSync(arq, `${new Date().toISOString()} ${msg}\n`, 'utf8');
+  } catch { /* log nunca derruba o túnel */ }
 }
 
 /**
@@ -119,7 +139,7 @@ function status() {
     ativo: !!cfg.ativo,
     conectado: estado.conectado,
     desde: estado.desde,
-    ultimo_erro: cfg.ativo ? estado.ultimo_erro : null,
+    ultimo_erro: cfg.ativo && estado.falhas >= FALHAS_PARA_AVISO ? estado.ultimo_erro : null,
     link,
     link_gerado: linkGerado(),
     dominio_proprio: /^https:\/\/[a-z0-9.-]+\/mtgestoronline$/.test(String(licenca.situacao().url_propria || '')),
@@ -255,23 +275,77 @@ function resolverDoh(host) {
 }
 
 /**
- * DNS do Windows/roteador primeiro; se não achar (cache negativo, DNS do provedor instável),
- * resolve o servidor online pelo 1.1.1.1/8.8.8.8 e, por último, por HTTPS.
+ * Só IPv4: o servidor online atende em IPv4 em qualquer rede, e muitas lojas têm IPv6 "meio
+ * ligado" no roteador (o endereço existe, mas o pacote não sai) — a conexão ficava parada até
+ * estourar o tempo. DNS do Windows primeiro; se falhar ou demorar 3 s, tenta 1.1.1.1/8.8.8.8 e
+ * DNS por HTTPS ao mesmo tempo; se nada responder, usa o último IP que funcionou.
  */
 function lookupResiliente(host, opts, cb) {
   if (typeof opts === 'function') { cb = opts; opts = {}; }
-  const o = typeof opts === 'number' ? { family: opts } : (opts || {});
-  dns.lookup(host, o, (err, address, family) => {
-    if (!err) return cb(null, address, family);
-    const entregar = (ips) => {
-      if (o.all) return cb(null, ips.map((ip) => ({ address: ip, family: 4 })));
-      return cb(null, ips[0], 4);
-    };
-    resolverPublico.resolve4(host, (err2, ips) => {
-      if (!err2 && ips && ips.length) return entregar(ips);
-      resolverDoh(host).then(entregar, () => cb(err));
-    });
+  const o = typeof opts === 'number' ? { family: opts } : { ...(opts || {}) };
+  let pronto = false;
+  let pendentes = 1;
+  let primeiroErro = null;
+  let alternativosIniciados = false;
+  const responder = (ips) => (o.all ? cb(null, ips.map((ip) => ({ address: ip, family: 4 }))) : cb(null, ips[0], 4));
+  const entregar = (ips) => {
+    if (pronto) return;
+    pronto = true;
+    clearTimeout(timerAlternativos);
+    responder(ips);
+  };
+  const falhou = (err) => {
+    if (!primeiroErro) primeiroErro = err;
+    pendentes -= 1;
+    if (pendentes > 0 || pronto) return;
+    if (!alternativosIniciados) {
+      alternativos();
+      return;
+    }
+    pronto = true;
+    if (ipsBons.length) {
+      registrar(`DNS falhou (${primeiroErro?.code || primeiroErro?.message}); usando último IP bom ${ipsBons[0]}`);
+      responder(ipsBons);
+      return;
+    }
+    cb(primeiroErro || new Error('DNS sem resposta'));
+  };
+  function alternativos() {
+    if (alternativosIniciados || pronto) return;
+    alternativosIniciados = true;
+    pendentes += 2;
+    resolverPublico.resolve4(host, (err, ips) => (!err && ips?.length ? entregar(ips) : falhou(err || new Error('sem IPv4'))));
+    resolverDoh(host).then(entregar, falhou);
+  }
+  const timerAlternativos = setTimeout(alternativos, 3000);
+  dns.lookup(host, { family: 4, all: true }, (err, lista) => {
+    const ips = (lista || []).map((a) => a.address).filter((ip) => net.isIPv4(ip));
+    if (!err && ips.length) entregar(ips);
+    else falhou(err || new Error('sem IPv4'));
   });
+}
+
+/**
+ * Conexão TLS com marcação das etapas, para o aviso dizer onde a rede da loja travou
+ * (DNS, conexão, TLS ou resposta do servidor) em vez de só "tempo esgotado".
+ */
+function conexaoComEtapas(etapas) {
+  return (options) => {
+    const opts = { ...options, path: undefined };
+    if (!opts.servername && opts.servername !== '') opts.servername = net.isIP(opts.host) ? '' : opts.host;
+    const s = tls.connect(opts);
+    s.once('lookup', (err, address) => { if (!err) etapas.dns = { ms: Date.now() - etapas.inicio, ip: address }; });
+    s.once('connect', () => { etapas.tcp = Date.now() - etapas.inicio; });
+    s.once('secureConnect', () => { etapas.tls = Date.now() - etapas.inicio; });
+    return s;
+  };
+}
+
+function descreverTravamento(etapas) {
+  if (!etapas.dns) return 'o computador não achou o endereço do servidor online (DNS da loja/roteador não respondeu)';
+  if (!etapas.tcp) return `a rede da loja não deixou abrir a conexão com ${etapas.dns.ip} (roteador, firewall ou internet instável)`;
+  if (!etapas.tls) return 'a conexão segura não completou (antivírus ou firewall inspecionando HTTPS, ou internet muito lenta)';
+  return 'o servidor online não respondeu à abertura do túnel (antivírus/proxy pode estar segurando a conexão)';
 }
 
 function enviar(obj) {
@@ -287,14 +361,16 @@ function conectar() {
     agendarReconexao();
     return;
   }
+  const etapas = { inicio: Date.now() };
   const sock = new WebSocket(`${RELAY_URL}/tunel/conectar`, {
     headers: {
       'X-Tunel-Id': cfg.tunelId,
       Authorization: `Bearer ${cfg.segredo}`,
       'X-Licenca': Buffer.from(JSON.stringify(lic), 'utf8').toString('base64'),
     },
-    handshakeTimeout: 15000,
+    handshakeTimeout: ABERTURA_MS,
     lookup: lookupResiliente,
+    createConnection: conexaoComEtapas(etapas),
     maxPayload: 2 * 1024 * 1024,
     perMessageDeflate: false,
   });
@@ -306,7 +382,9 @@ function conectar() {
     res.on('data', (c) => { if (txt.length < 300) txt += c; });
     res.on('end', () => {
       estado.ultimo_erro = `Servidor online recusou a conexão (${res.statusCode}${txt ? `: ${txt.trim()}` : ''}).`;
+      registrar(`recusado ${res.statusCode} ${txt.trim()}`);
     });
+    estado.falhas += 1;
     if (ws === sock) {
       ws = null;
       agendarReconexao();
@@ -319,6 +397,9 @@ function conectar() {
     estado.conectado = true;
     estado.desde = new Date().toISOString();
     estado.ultimo_erro = null;
+    if (estado.falhas) registrar(`conectado depois de ${estado.falhas} falha(s) (dns ${etapas.dns?.ms}ms ${etapas.dns?.ip}, tcp ${etapas.tcp}ms, tls ${etapas.tls}ms, total ${Date.now() - etapas.inicio}ms)`);
+    estado.falhas = 0;
+    if (etapas.dns?.ip && net.isIPv4(etapas.dns.ip)) ipsBons = [etapas.dns.ip, ...ipsBons.filter((ip) => ip !== etapas.dns.ip)].slice(0, 4);
     espera = ESPERA_MIN_MS;
     ultimoPong = Date.now();
     agendarApelido(4000);
@@ -331,6 +412,7 @@ function conectar() {
       }
       if (Date.now() - ultimoPong > SEM_PONG_MS) {
         estado.ultimo_erro = 'Conexão com o servidor online parou de responder.';
+        registrar('sem pong: reconectando');
         encerrarConexao();
         agendarReconexao();
         return;
@@ -360,13 +442,19 @@ function conectar() {
     if (ws !== sock) return;
     if (code === 4000) estado.ultimo_erro = 'Outra instalação assumiu este acesso online.';
     else if (estado.conectado) estado.ultimo_erro = `Conexão online caiu (${code}${motivo?.length ? ` ${motivo}` : ''}). Reconectando…`;
+    if (estado.conectado) registrar(`caiu ${code} ${motivo || ''}`);
     encerrarConexao();
     agendarReconexao();
   });
 
   sock.on('error', (err) => {
     if (ws !== sock) return;
-    estado.ultimo_erro = `Sem conexão com o servidor online (${err.code || err.message}).`;
+    estado.falhas += 1;
+    const tempo = /handshake has timed out/i.test(err.message || '');
+    estado.ultimo_erro = tempo
+      ? `Sem conexão com o servidor online: ${descreverTravamento(etapas)}. Tentando de novo…`
+      : `Sem conexão com o servidor online (${err.code || err.message}). Tentando de novo…`;
+    registrar(`falha ${estado.falhas}: ${err.code || err.message} | dns ${etapas.dns ? `${etapas.dns.ms}ms ${etapas.dns.ip}` : '-'} tcp ${etapas.tcp ?? '-'} tls ${etapas.tls ?? '-'} | ${Date.now() - etapas.inicio}ms`);
   });
 }
 
@@ -468,6 +556,7 @@ function definirAtivo(ativo) {
   espera = ESPERA_MIN_MS;
   encerrarConexao();
   estado.ultimo_erro = null;
+  estado.falhas = 0;
   if (cfg.ativo) conectar();
   return status();
 }

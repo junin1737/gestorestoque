@@ -1131,7 +1131,46 @@ async function atribuirCclassTodos(codigo = '000001') {
   });
 }
 
+/** Cartões do topo da entrada de notas: compras do mês, itens recebidos e contas a pagar geradas. */
+async function resumoMes() {
+  const hoje = new Date();
+  const ini = toDateOnly(new Date(hoje.getFullYear(), hoje.getMonth(), 1));
+  const fim = nextDay(toDateOnly(hoje));
+  return withDb(async (db) => {
+    const [n] = await query(db, `
+      SELECT COUNT(*) AS QTD,
+        COALESCE(SUM((SELECT COALESCE(SUM(I.VLR_TOTAL), 0) FROM TB_NFC_ITEM I WHERE I.ID_NFCOMPRA = N.ID_NFCOMPRA)), 0) AS VALOR,
+        COALESCE(SUM((SELECT COUNT(*) FROM TB_NFC_ITEM I WHERE I.ID_NFCOMPRA = N.ID_NFCOMPRA)), 0) AS ITENS
+      FROM TB_NFCOMPRA N
+      WHERE N.DT_ENTRADA >= ? AND N.DT_ENTRADA < ? AND COALESCE(N.STATUS, '') <> 'C'`, [ini, fim]);
+    let contas = { valor: 0, proximo: null };
+    try {
+      const [c] = await query(db, `
+        SELECT COALESCE(SUM(C.VLR_CTAPAG), 0) AS VALOR,
+          MIN(CASE WHEN C.DT_VENCTO >= CURRENT_DATE THEN C.DT_VENCTO END) AS PROXIMO
+        FROM TB_NFC_CTAPAG L
+        JOIN TB_NFCOMPRA N ON N.ID_NFCOMPRA = L.ID_NFCOMPRA
+        JOIN TB_CONTA_PAGAR C ON C.ID_CTAPAG = L.ID_CTAPAG
+        WHERE N.DT_ENTRADA >= ? AND N.DT_ENTRADA < ? AND COALESCE(N.STATUS, '') <> 'C'`, [ini, fim]);
+      contas = { valor: Number(c?.VALOR || 0), proximo: c?.PROXIMO ? toDateOnly(new Date(c.PROXIMO)) : null };
+    } catch { /* base sem contas a pagar */ }
+    return {
+      notas: Number(n?.QTD || 0),
+      valor: Number(n?.VALOR || 0),
+      itens: Number(n?.ITENS || 0),
+      contas_pagar: contas.valor,
+      proximo_vencimento: contas.proximo,
+    };
+  });
+}
+
+function limparCache() {
+  natFlagColsCache = null;
+}
+
 module.exports = {
+  limparCache,
+  resumoMes,
   carregarAliquotasPadrao,
   listNotasCadastradas,
   getNotaById,
