@@ -466,7 +466,15 @@ function resumeDatabase() {
   return { ok: true, maintenance: false };
 }
 
+/** Troca de base: nada do que foi lido da base anterior (tabelas, geradores, schema) continua valendo. */
+function resetarCaches() {
+  schemaReady = false;
+  tableCache = { checkedAt: 0, names: new Set() };
+  generatorCache = new Set();
+}
+
 module.exports = {
+  resetarCaches,
   withDb,
   withTransaction,
   useDb,

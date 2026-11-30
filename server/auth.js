@@ -379,7 +379,15 @@ function podeVerCusto(u) {
   return nivel(u, 'estoque', 'precos') === 'total' || temAcesso(u, 'importacao');
 }
 
+/** Troca de base: tokens MT e revogações eram da base anterior. Sessões já caem pelo escopo da base. */
+function limparCachesBase() {
+  tokensMt.clear();
+  revogados.clear();
+}
+
 module.exports = {
+  limparCachesBase,
+  escopoBase,
   login,
   logout,
   sessao,
