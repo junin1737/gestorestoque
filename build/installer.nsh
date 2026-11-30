@@ -1,3 +1,23 @@
+; O fechamento educado (WM_CLOSE) só esconde o Gestor na bandeja, e o processo continua.
+; O instalador encerra o executável de fato e só pede ajuda se ele ainda estiver aberto.
+!macro customCheckAppRunning
+  StrCpy $R1 0
+  fecharGestor:
+    nsExec::Exec `%SYSTEMROOT%\System32\cmd.exe /c taskkill /F /IM "${APP_EXECUTABLE_FILENAME}" >nul 2>&1 & tasklist /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /NH | find /I "${APP_EXECUTABLE_FILENAME}" >nul`
+    Pop $0
+    ${If} $0 != 0
+      Goto gestorFechado
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+    ${If} $R1 < 6
+      Sleep 700
+      Goto fecharGestor
+    ${EndIf}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY fecharGestor
+    Quit
+  gestorFechado:
+!macroend
+
 ; Firewall TCP 5078 para acesso do painel na rede local (edicao online, lado a lado com o Gestor Estoque normal na 5077)
 !macro customInstall
   ExecWait 'netsh advfirewall firewall delete rule name="Gestor Estoque Online"'

@@ -74,6 +74,15 @@ function mostrarMenuDash() {
     const el = document.getElementById(id);
     if (el) el.hidden = !visivel;
   });
+  // Com dashboard liberado, ele é a tela inicial; o "Início" (atalhos) só aparece para quem não tem.
+  const temDash = tem.PADRAO || tem.CONTADOR_ACESSA || tem.MT_ENTRADAS;
+  const inicio = document.getElementById('nav-inicio');
+  if (inicio) inicio.hidden = temDash;
+  const inicioMobile = document.getElementById('nav-inicio-mobile');
+  if (inicioMobile) {
+    const rotulo = [...inicioMobile.childNodes].reverse().find((n) => n.nodeType === 3 && n.textContent.trim());
+    if (rotulo) rotulo.textContent = temDash ? 'Dashboard' : 'Início';
+  }
 }
 
 function mostrarAtalhos(mostrar) {

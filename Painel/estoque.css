@@ -244,3 +244,19 @@ html[data-theme="escuro"] #page-ofertas .gond-pill.is-vigor { background: color-
 #page-ofertas .ofer-card { grid-template-columns: minmax(0, 1fr) auto; }
 #page-ofertas .ofer-card .ofer-acoes { grid-column: 1 / -1; }
 #page-ofertas #ofer-form { max-width: none; width: 100%; }
+
+/* Filtros em uso na lista */
+.est-filtros-ativos { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0.1rem 0 0.6rem; }
+.est-filtros-rot { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
+.est-filtro-chip {
+  display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.8rem; font-weight: 600;
+  padding: 0.2rem 0.25rem 0.2rem 0.65rem; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev)); color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--bg-elev));
+}
+.est-filtro-chip button {
+  border: 0; background: transparent; color: inherit; font: inherit; font-size: 1rem; line-height: 1;
+  width: 1.25rem; height: 1.25rem; border-radius: 50%; cursor: pointer; display: grid; place-items: center;
+}
+.est-filtro-chip button:hover { background: color-mix(in srgb, var(--accent) 20%, var(--bg-elev)); }
+.est-filtros-limpar { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 0.8rem; text-decoration: underline; cursor: pointer; }

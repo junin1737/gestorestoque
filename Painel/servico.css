@@ -547,3 +547,14 @@ button, input, select, textarea {
 
 .senha-mascarada { -webkit-text-security: disc; }
 .senha-visivel { -webkit-text-security: none; }
+/* Campos com tamanho do valor (Painel/campos.js): R$/% até 12 dígitos; documentos do tamanho deles. */
+body input[data-tam] { flex: 0 0 auto; max-width: 100%; box-sizing: border-box; }
+body input[data-tam="valor"] { width: calc(16ch + 1.6rem) !important; text-align: right; font-variant-numeric: tabular-nums; }
+body input[data-tam="cnpj"] { width: calc(18ch + 1.6rem) !important; }
+body input[data-tam="cpf"] { width: calc(14ch + 1.6rem) !important; }
+body input[data-tam="cep"] { width: calc(9ch + 1.6rem) !important; }
+body input[data-tam="ddd"] { width: calc(3ch + 1.6rem) !important; }
+body input[data-tam="ie"] { width: calc(16ch + 1.6rem) !important; }
+body input[data-tam="fone"] { width: calc(15ch + 1.6rem) !important; }
+/* Em tabelas e grades estreitas o campo nunca passa da célula. */
+td input[data-tam], th input[data-tam] { width: 100% !important; max-width: calc(16ch + 1.6rem); }

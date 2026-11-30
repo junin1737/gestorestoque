@@ -1477,10 +1477,12 @@ async function enterApp() {
   if ($('#nav-contador')) $('#nav-contador').hidden = !showContador;
   if ($('#nav-contador-mobile')) $('#nav-contador-mobile').hidden = !showContador;
   const showRel = can('relatorios', 'acesso');
-  ['nav-secao-relatorios', 'nav-relatorios', 'nav-relatorios-mobile'].forEach((id) => {
+  ['nav-relatorios', 'nav-relatorios-mobile'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = !showRel;
   });
+  // Alterações fica dentro de Relatórios: o título aparece se houver qualquer um dos dois.
+  if ($('#nav-secao-relatorios')) $('#nav-secao-relatorios').hidden = !(showRel || canAlt);
   const showClassificacao = !!state.classificacaoNcm && can('classificacao_ncm', 'acesso');
   if ($('#nav-classificacao')) $('#nav-classificacao').hidden = !showClassificacao;
   if ($('#nav-classificacao-mobile')) $('#nav-classificacao-mobile').hidden = !showClassificacao;
@@ -1495,7 +1497,8 @@ async function enterApp() {
     document.querySelectorAll('.nav-btn, #mobile-nav [data-page], #mais-sheet [data-page]').forEach((btn) => {
       const pagina = btn.dataset.page;
       const perfil = btn.dataset.perfil;
-      const inicio = pagina === 'dashboard' && !perfil;
+      // O contador sempre tem o dashboard dele: o "Início" da lateral não volta (no celular é o botão de casa).
+      const inicio = pagina === 'dashboard' && !perfil && btn.id !== 'nav-inicio';
       const dashContador = pagina === 'dashboard' && perfil === 'CONTADOR_ACESSA';
       btn.hidden = !(inicio || dashContador || (pagina === 'contador' && state.alteracaoMassa));
     });
@@ -1819,6 +1822,50 @@ $$('.nav-btn').forEach((btn) => {
 $$('#mobile-nav [data-page]').forEach((btn) => {
   btn.addEventListener('click', async () => showPage(btn.dataset.page));
 });
+/** Texto de apoio de cada atalho do Início (o nome e o ícone vêm do próprio menu). */
+const ATALHO_DESCRICAO = {
+  estoque: 'Consultar e editar produtos',
+  importacao: 'Conferir e cadastrar notas de compra',
+  compras: 'Notas emitidas para a loja na SEFAZ',
+  clientes: 'Consulta e cadastro de clientes',
+  'central-ofertas': 'Etiquetas, gôndola e ofertas',
+  condicionais: 'Mercadoria que saiu para o cliente provar',
+  servicos: 'Ordens de serviço',
+  alteracoes: 'Relatório de saldos editados',
+  contador: 'Alteração em massa de produtos',
+  classificacao: 'Classificação tributária por NCM',
+  usuarios: 'Usuários do painel e permissões',
+  preferencias: 'Configurações do painel',
+  empresas: 'Trocar de empresa',
+};
+
+/**
+ * Início (só para quem não tem dashboard liberado): um atalho para cada item do menu que o
+ * usuário enxerga. Assim a grade segue sempre as permissões, sem lista própria para manter.
+ */
+function montarAtalhosInicio() {
+  const box = $('#dash-atalhos');
+  if (!box) return;
+  const vistos = new Set();
+  const cards = [];
+  $$('.side-nav .nav-btn[data-page]').forEach((btn) => {
+    const pagina = btn.dataset.page;
+    if (pagina === 'dashboard' || btn.dataset.relatorio || vistos.has(pagina)) return;
+    if (btn.hidden || btn.closest('[hidden]')) return;
+    vistos.add(pagina);
+    const ico = btn.querySelector('svg')?.outerHTML || '';
+    const nome = [...btn.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').trim();
+    cards.push(`
+      <button type="button" class="dash-card" data-atalho="${escapeAttr(pagina)}">
+        <span class="dash-ico" aria-hidden="true">${ico}</span>
+        <strong>${escapeHtml(nome)}</strong>
+        <span>${escapeHtml(ATALHO_DESCRICAO[pagina] || '')}</span>
+      </button>`);
+  });
+  box.innerHTML = cards.join('') || '<p class="hint">Nenhum módulo liberado para este usuário. Fale com o supervisor.</p>';
+  $$('[data-atalho]', box).forEach((b) => b.addEventListener('click', () => showPage(b.dataset.atalho)));
+}
+
 $('#dash-estoque')?.addEventListener('click', () => showPage('estoque'));
 $('#dash-importacao')?.addEventListener('click', () => showPage('importacao'));
 $('#dash-clientes')?.addEventListener('click', () => showPage('clientes'));
@@ -1963,6 +2010,7 @@ async function showPage(page) {
       state.dashAbertura = null;
     } else {
       if (window.Dashboard) Dashboard.mostrarAtalhos(true);
+      montarAtalhosInicio();
       $('#page-title').textContent = 'Início';
       $('#page-sub').textContent = 'Escolha um módulo';
     }
@@ -2261,7 +2309,79 @@ function botaoCondicional(it) {
   return `<button type="button" class="est-tag est-tag-roxo" data-cond-prod="${it.id_identificador}">Em condicional (${fmtNum(it.qtd_reserv)})</button>`;
 }
 
+/** Etiquetas com os filtros em uso na lista do estoque; cada uma tira o seu filtro. */
+function renderFiltrosAtivos() {
+  const box = $('#estoque-filtros-ativos');
+  if (!box) return;
+  const itens = [];
+  const busca = String(state.buscaAplicada || '').trim();
+  if (busca) itens.push(['busca', `Busca: “${busca}”`]);
+  const status = state.estoqueStatus || 'A';
+  if (status !== 'A') itens.push(['status', status === 'I' ? 'Somente inativos' : 'Ativos e inativos']);
+  const grupoSel = $('#estoque-grupo-filtro');
+  if (grupoSel?.value) itens.push(['grupo', `Grupo: ${grupoSel.selectedOptions[0]?.textContent || grupoSel.value}`]);
+  if (state.filtroCondicional) itens.push(['condicional', 'Em condicional']);
+  if (state.filtroMinimo) itens.push(['minimo', 'Abaixo do mínimo']);
+  const campoSel = $('#estoque-filtro-campo');
+  const valor = String($('#estoque-filtro-valor')?.value || '').trim();
+  if (campoSel?.value && valor) {
+    const op = $('#estoque-filtro-op')?.value || 'gt';
+    const valor2 = String($('#estoque-filtro-valor2')?.value || '').trim();
+    const nomeOp = { gt: 'maior que', lt: 'menor que', eq: 'igual a', between: 'entre' }[op] || op;
+    const campo = campoSel.selectedOptions[0]?.textContent || campoSel.value;
+    if (op !== 'between' || valor2) itens.push(['campo', `${campo} ${nomeOp} ${valor}${op === 'between' ? ` e ${valor2}` : ''}`]);
+  }
+  box.hidden = !itens.length;
+  if (!itens.length) {
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = `<span class="est-filtros-rot">Filtros:</span>${itens.map(([k, txt]) => `
+    <span class="est-filtro-chip">${escapeHtml(txt)}<button type="button" data-tirar-filtro="${k}" title="Tirar este filtro" aria-label="Tirar filtro ${escapeAttr(txt)}">×</button></span>`).join('')}
+    ${itens.length > 1 ? '<button type="button" class="est-filtros-limpar" data-tirar-filtro="todos">Limpar filtros</button>' : ''}`;
+  $$('[data-tirar-filtro]', box).forEach((b) => b.addEventListener('click', () => tirarFiltroEstoque(b.dataset.tirarFiltro)));
+}
+
+function tirarFiltroEstoque(qual) {
+  const todos = qual === 'todos';
+  let recarregar = false;
+  if (todos || qual === 'busca') {
+    state.buscaAnterior = '';
+    state.buscaAplicada = '';
+    if ($('#estoque-busca')) $('#estoque-busca').value = '';
+    syncLimparBuscaBtn();
+    recarregar = true;
+  }
+  if (todos || qual === 'status') {
+    state.estoqueStatus = 'A';
+    $$('#estoque-status-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.status === 'A'));
+    if ($('#estoque-status-filtro')) $('#estoque-status-filtro').value = 'A';
+    recarregar = true;
+  }
+  if ((todos || qual === 'grupo') && $('#estoque-grupo-filtro')) $('#estoque-grupo-filtro').value = '';
+  if (todos || qual === 'condicional') {
+    if (state.filtroCondicional) recarregar = true;
+    state.filtroCondicional = false;
+    $('#btn-filtro-condicional')?.classList.remove('primary');
+  }
+  if (todos || qual === 'minimo') {
+    if (state.filtroMinimo) recarregar = true;
+    state.filtroMinimo = false;
+    $('#btn-filtro-minimo')?.classList.remove('primary');
+    $('#btn-filtro-minimo')?.setAttribute('aria-pressed', 'false');
+  }
+  if (todos || qual === 'campo') {
+    if ($('#estoque-filtro-campo')) $('#estoque-filtro-campo').value = '';
+    if ($('#estoque-filtro-valor')) $('#estoque-filtro-valor').value = '';
+    if ($('#estoque-filtro-valor2')) $('#estoque-filtro-valor2').value = '';
+    recarregar = true;
+  }
+  if (recarregar) loadEstoque();
+  else renderEstoqueLista();
+}
+
 function renderEstoqueLista() {
+  renderFiltrosAtivos();
   const box = $('#estoque-lista');
   if (!box) return;
   const list = estoqueFiltrado();
@@ -3739,10 +3859,11 @@ $('#btn-salvar-usuarios').addEventListener('click', async () => {
     if ($('#nav-contador')) $('#nav-contador').hidden = !showMassa;
     if ($('#nav-contador-mobile')) $('#nav-contador-mobile').hidden = !showMassa;
     const showRel = can('relatorios', 'acesso');
-    ['nav-secao-relatorios', 'nav-relatorios', 'nav-relatorios-mobile'].forEach((id) => {
+    ['nav-relatorios', 'nav-relatorios-mobile'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.hidden = !showRel;
     });
+    if ($('#nav-secao-relatorios')) $('#nav-secao-relatorios').hidden = !(showRel || can('alteracoes', 'acesso'));
     const showClassificacao = !!state.classificacaoNcm && can('classificacao_ncm', 'acesso');
     if ($('#nav-classificacao')) $('#nav-classificacao').hidden = !showClassificacao;
     if ($('#nav-classificacao-mobile')) $('#nav-classificacao-mobile').hidden = !showClassificacao;

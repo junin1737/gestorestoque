@@ -1,6 +1,6 @@
 'use strict';
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell } = require('electron');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -181,6 +181,20 @@ ipcMain.handle('app:checkUpdate', async (_e, { silent } = {}) => {
   return promptAndUpdate(mainWindow);
 });
 
+/** O instalador assistido se chama gestorestoque-online-<versão>.exe. Fechar a janela nesse momento encerra de verdade. */
+function instaladorPediuFechar() {
+  try {
+    const saida = execFileSync('tasklist', ['/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 4000,
+    });
+    return /gestorestoque-online-\d/i.test(saida);
+  } catch {
+    return false;
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1100,
@@ -200,6 +214,11 @@ function createWindow() {
 
   mainWindow.on('close', (e) => {
     if (encerrando) return;
+    // O instalador manda fechar a janela. Sem isto o Gestor só vai para a bandeja e a instalação trava.
+    if (instaladorPediuFechar()) {
+      encerrando = true;
+      return;
+    }
     e.preventDefault();
     esconderNaBandeja();
   });
