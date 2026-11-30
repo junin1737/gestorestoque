@@ -12,6 +12,7 @@
     "start": "electron .",
     "server": "node server/index.js",
     "electron": "electron .",
+    "test": "node --test server/rotinas-horario.test.js",
     "build": "electron-builder --win --x64",
     "build:dir": "electron-builder --win --x64 --dir"
   },

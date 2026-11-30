@@ -5,6 +5,7 @@ const {
   saveAppConfig,
   loadUsersConfig,
   saveUsersConfig,
+  getUsersPath,
   MODULOS,
   ensureModulos,
   fullPermissoes,
@@ -26,6 +27,7 @@ const {
   releaseDatabase,
   resumeDatabase,
   nextGenId,
+  resetarCaches,
 } = require('./db');
 const {
   AUDIT_TABLE,
@@ -45,6 +47,59 @@ const { exigirModulo } = auth;
 
 /** NF-e de demonstração (mock) só para treinamento — nunca em base de cliente por padrão. */
 const DEMO_ATIVO = process.env.GESTOR_DEMO === '1';
+
+/**
+ * Reinicia a conexão geral depois de testar/salvar o banco no serviço: esquece caches da base
+ * anterior. A próxima consulta refaz schema, tabelas e usuários a partir da base nova.
+ */
+function reiniciarConexaoGeral() {
+  resetarCaches();
+  auth.limparCachesBase();
+}
+
+/**
+ * Usuários do painel desta base: alinha o arquivo JSON com TB_FUNCIONARIO (cria, atualiza nome e
+ * remove órfãos da base anterior — supervisor e MT Entradas permanecem).
+ */
+async function sincronizarUsuariosDaBase(db, appCfg) {
+  const usersCfg = loadUsersConfig(appCfg);
+  const rows = await query(
+    db,
+    `SELECT ID_FUNCIONARIO, NOME, STATUS
+     FROM TB_FUNCIONARIO
+     WHERE STATUS = 'A' OR STATUS IS NULL OR ID_FUNCIONARIO = 0
+     ORDER BY NOME`
+  );
+  const byId = new Map(usersCfg.usuarios.map((u) => [Number(u.id), u]));
+  const idsNaBase = new Set(rows.map((r) => Number(r.ID_FUNCIONARIO)));
+  let changed = false;
+  for (const r of rows) {
+    const id = Number(r.ID_FUNCIONARIO);
+    const nome = String(r.NOME || '').trim();
+    if (!byId.has(id)) {
+      usersCfg.usuarios.push({
+        id,
+        nome,
+        supervisor: id === 0,
+        permissoes: id === 0 ? fullPermissoes() : ensureModulos({}),
+      });
+      changed = true;
+    } else {
+      const u = byId.get(id);
+      if (u.nome !== nome && !u.supervisor) {
+        u.nome = nome;
+        changed = true;
+      }
+    }
+  }
+  const antes = usersCfg.usuarios.length;
+  usersCfg.usuarios = usersCfg.usuarios.filter(
+    (u) => u.supervisor || isMtEntradas(u) || idsNaBase.has(Number(u.id))
+  );
+  if (usersCfg.usuarios.length !== antes) changed = true;
+  if (changed) saveUsersConfig(appCfg, usersCfg);
+  return rows;
+}
 
 function publicUser(u) {
   return {
@@ -183,6 +238,7 @@ router.post('/config', somenteServidorLocal, (req, res) => {
     tema: body.tema || current.tema,
   };
   saveAppConfig(next);
+  if (getUsersPath(current) !== getUsersPath(next)) reiniciarConexaoGeral();
   res.json({ ok: true, config: { ...next, password: undefined } });
 });
 
@@ -200,11 +256,18 @@ router.post('/connect', somenteServidorLocal, async (req, res) => {
       sistema: body.sistema || current.sistema,
     };
     saveAppConfig(cfg);
+    reiniciarConexaoGeral();
 
     const { db, fbVersion } = await connectSmart(cfg);
+    let usuariosBase = null;
     try {
       await ensureSchema(db);
       await refreshTables(db);
+      try {
+        usuariosBase = (await sincronizarUsuariosDaBase(db, cfg)).length;
+      } catch (errUsu) {
+        console.warn('Usuários da base:', errUsu.message);
+      }
       const emitenteRows = await query(
         db,
         `SELECT FIRST 1 NOME_FANTA, NOME, LOGO FROM TB_EMITENTE`
@@ -218,6 +281,7 @@ router.post('/connect', somenteServidorLocal, async (req, res) => {
         sistema: cfg.sistema,
         database: cfg.database,
         hasManagePro: hasTable('TB_ESTOQUE_2'),
+        usuarios: usuariosBase,
         emitente: {
           nome_fanta: String(e.NOME_FANTA || e.NOME || '').trim(),
           logo,
@@ -251,39 +315,7 @@ router.get('/emitente', async (_req, res) => {
 router.get('/funcionarios', async (_req, res) => {
   try {
     const appCfg = loadAppConfig();
-    const usersCfg = loadUsersConfig(appCfg);
-    const rows = await withDb(async (db) =>
-      query(
-        db,
-        `SELECT ID_FUNCIONARIO, NOME, STATUS
-         FROM TB_FUNCIONARIO
-         WHERE STATUS = 'A' OR STATUS IS NULL OR ID_FUNCIONARIO = 0
-         ORDER BY NOME`
-      )
-    );
-
-    const byId = new Map(usersCfg.usuarios.map((u) => [Number(u.id), u]));
-    let changed = false;
-    for (const r of rows) {
-      const id = Number(r.ID_FUNCIONARIO);
-      const nome = String(r.NOME || '').trim();
-      if (!byId.has(id)) {
-        usersCfg.usuarios.push({
-          id,
-          nome,
-          supervisor: id === 0,
-          permissoes: id === 0 ? fullPermissoes() : ensureModulos({}),
-        });
-        changed = true;
-      } else {
-        const u = byId.get(id);
-        if (u.nome !== nome && !u.supervisor) {
-          u.nome = nome;
-          changed = true;
-        }
-      }
-    }
-    if (changed) saveUsersConfig(appCfg, usersCfg);
+    const rows = await withDb((db) => sincronizarUsuariosDaBase(db, appCfg));
 
     const list = loadUsersConfig(appCfg).usuarios
       .filter((u) => u.supervisor || u.mtEntradas || rows.some((r) => Number(r.ID_FUNCIONARIO) === Number(u.id)))
@@ -306,8 +338,11 @@ function somenteSupervisor(req, res, next) {
   return res.status(403).json({ ok: false, error: 'Só o supervisor cadastra os usuários do painel.' });
 }
 
-router.get('/usuarios', somenteSupervisor, (req, res) => {
+router.get('/usuarios', somenteSupervisor, async (req, res) => {
   const appCfg = loadAppConfig();
+  try {
+    await withDb((db) => sincronizarUsuariosDaBase(db, appCfg));
+  } catch { /* sem base agora: mostra o que já está no arquivo */ }
   const cfg = loadUsersConfig(appCfg);
   res.json({ ok: true, usuarios: cfg.usuarios.map(publicUser), modulos: MODULOS });
 });
