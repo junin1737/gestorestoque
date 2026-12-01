@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { getAppDataDir } = require('./config');
+const { gravarTexto } = require('./gravar-arquivo');
 
 const COOKIE = 'gestor_aparelho';
 const CODIGO_MS = 10 * 60 * 1000;
@@ -71,10 +72,7 @@ function salvar() {
     clearTimeout(gravacaoPendente);
     gravacaoPendente = null;
   }
-  const tmp = `${arquivo()}.tmp`;
-  const dados = { validade_dias: validadeDias, aparelhos: carregar() };
-  fs.writeFileSync(tmp, JSON.stringify(dados, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmp, arquivo());
+  gravarTexto(arquivo(), JSON.stringify({ validade_dias: validadeDias, aparelhos: carregar() }, null, 2));
 }
 
 /** Remove os vencidos; devolve true se removeu algum. */

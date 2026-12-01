@@ -4,6 +4,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { getAppDataDir } = require('./config');
+const { gravarTexto } = require('./gravar-arquivo');
+const { segredoInstalacao } = require('./instalacao-segredo');
 
 // Vazio = controle de licença desligado.
 const URL_PADRAO = 'https://painel.smsjrdeveloper.com.br';
@@ -47,34 +49,7 @@ function urlAcessoAtual() {
   }
 }
 
-/**
- * Segredo desta instalação: o servidor de licenças guarda o hash do primeiro que se apresenta para o CNPJ e só ele
- * registra o endereço de acesso online e responde por matriz/filial. Fica na pasta do Gestor normal para a edição
- * online da mesma máquina usar o mesmo.
- */
-let segredo = null;
-function segredoInstalacao() {
-  if (segredo) return segredo;
-  const dir = path.join(process.env.APPDATA || path.join(os.homedir(), '.config'), 'GestorEstoque');
-  const arq = path.join(dir, 'instalacao.key');
-  const valido = (v) => /^[a-f0-9]{64}$/.test(v);
-  try {
-    const lido = fs.readFileSync(arq, 'utf8').trim();
-    if (valido(lido)) return (segredo = lido);
-  } catch { /* gera abaixo */ }
-  const novo = crypto.randomBytes(32).toString('hex');
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(arq, novo, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    return (segredo = novo);
-  } catch (err) {
-    if (err.code === 'EEXIST') {
-      const lido = fs.readFileSync(arq, 'utf8').trim();
-      if (valido(lido)) return (segredo = lido);
-    }
-    throw new Error('Não foi possível gravar o segredo desta instalação.');
-  }
-}
+/** Segredo estável desta máquina. Ver server/instalacao-segredo.js. */
 
 /** Cabeçalhos das chamadas da própria empresa ao servidor de licenças (matriz/filial). */
 async function cabecalhosInstalacao() {
@@ -95,9 +70,7 @@ function carregarEstado() {
 }
 
 function salvarEstado() {
-  const tmp = `${arquivoEstado()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(estado, null, 2), 'utf8');
-  fs.renameSync(tmp, arquivoEstado());
+  gravarTexto(arquivoEstado(), JSON.stringify(estado, null, 2));
 }
 
 function versaoGestor() {
@@ -249,7 +222,7 @@ async function verificarAgora() {
             versao_gestor: versaoGestor(),
             revenda_cnpj: st.revenda_cnpj || undefined,
             url: urlAcessoAtual(),
-            segredo: (() => { try { return segredoInstalacao(); } catch { return undefined; } })(),
+            segredo: segredoInstalacao(),
           }),
           signal: ctrl.signal,
         });
