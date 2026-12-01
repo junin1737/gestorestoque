@@ -466,7 +466,7 @@ async function conectarWhatsapp(cnpj, app, request, env) {
 
 async function conectarWhatsappDaLoja(request, env) {
   const app = nomeApp(request.headers.get('X-Gestor-App')) || APP_PADRAO;
-  const cnpj = await instalacaoDaRequisicao(request, env, app);
+  const cnpj = await cnpjWhatsappDaLoja(request, env, app);
   if (!cnpj) return json({ ok: false, error: 'Instalação não confirmada no painel.', code: 'SEM_INSTALACAO' }, 401);
   await garantirWhatsapp(env);
   const cli = await buscarCliente(env, cnpj, app);
@@ -495,7 +495,7 @@ function numeroEnvio(valor) {
 
 async function enviarWhatsappDaLoja(request, env) {
   const app = nomeApp(request.headers.get('X-Gestor-App')) || APP_PADRAO;
-  const cnpj = await instalacaoDaRequisicao(request, env, app);
+  const cnpj = await cnpjWhatsappDaLoja(request, env, app);
   if (!cnpj) return json({ ok: false, error: 'Instalação não confirmada no painel.', code: 'SEM_INSTALACAO' }, 401);
   await garantirWhatsapp(env);
   const cli = await buscarCliente(env, cnpj, app);
@@ -793,6 +793,37 @@ async function instalacaoDaRequisicao(request, env, app) {
     .bind(cnpj, app).first();
   if (!cli?.segredo_hash) return null;
   return iguaisTempoConstante(cli.segredo_hash, await sha256Hex(segredo)) ? cnpj : null;
+}
+
+/**
+ * WhatsApp é pareado no computador da loja e gravado no cadastro do painel.
+ * Vale o computador já confirmado. Se ainda não houver confirmação, o primeiro
+ * Gestor desta loja que pede o QR fica confirmado. Se a confirmação for de outro
+ * computador, o QR ainda sai quando este Gestor acabou de consultar a licença
+ * pelo mesmo endereço de internet.
+ */
+async function cnpjWhatsappDaLoja(request, env, app) {
+  const confirmada = await instalacaoDaRequisicao(request, env, app);
+  if (confirmada) return confirmada;
+  const cnpj = soDigitos(request.headers.get('X-Gestor-Cnpj'));
+  const segredo = String(request.headers.get('X-Gestor-Segredo') || '');
+  if ((cnpj.length !== 14 && cnpj.length !== 11) || !SEGREDO_RE.test(segredo)) return null;
+  const cli = await buscarCliente(env, cnpj, app);
+  if (!cli) return null;
+  if (!cli.segredo_hash) {
+    await confirmarInstalacao(env, cli, segredo, 'WhatsApp pareado neste computador');
+    return cnpj;
+  }
+  const ip = String(request.headers.get('CF-Connecting-IP') || '').trim();
+  if (!ip) return null;
+  const inst = await env.DB.prepare(
+    `SELECT ultimo_contato FROM instalacoes
+     WHERE cnpj = ? AND aplicacao = ? AND ip = ?
+     ORDER BY ultimo_contato DESC LIMIT 1`
+  ).bind(cnpj, app, ip).first();
+  const contato = new Date(inst?.ultimo_contato || 0).getTime();
+  if (!inst || !(Date.now() - contato < 30 * 60 * 1000)) return null;
+  return cnpj;
 }
 
 async function check(request, env) {
