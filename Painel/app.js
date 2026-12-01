@@ -5053,41 +5053,92 @@ window.Gondola?.init({
     try { if (dlg.open) dlg.close(); } catch { /* ignore */ }
   };
 
-  const imprimir = async () => {
-    const html = frame.getAttribute('srcdoc') || '';
+  const htmlDaFolha = async () => {
+    const srcdoc = frame.getAttribute('srcdoc') || '';
+    if (srcdoc) return srcdoc;
+    try {
+      const docFolha = frame.contentDocument;
+      const texto = docFolha?.body?.innerText?.trim() || '';
+      if (texto && !/about:blank/i.test(frame.contentWindow?.location?.href || '')) {
+        return `<!doctype html>${docFolha.documentElement.outerHTML}`;
+      }
+    } catch { /* o quadro ainda é de outra origem */ }
     const src = frame.getAttribute('src') || '';
+    if (!src || src === 'about:blank') return '';
+    try {
+      const resp = await fetch(src, { credentials: 'same-origin' });
+      return resp.ok ? await resp.text() : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const imprimir = async () => {
+    if (dlg.dataset.imprimindo === '1') return;
+    dlg.dataset.imprimindo = '1';
+    const soltar = () => { delete dlg.dataset.imprimindo; };
+    const titulo = dlg.querySelector('.dlg-danfe-bar strong')?.textContent || 'Impressão';
+    const conteudo = await htmlDaFolha();
     // No APK o window.print() do WebView não faz nada: a impressão vai pelo Android.
     if (window.GestorApp && typeof window.GestorApp.printHtml === 'function') {
-      const titulo = dlg.querySelector('.dlg-danfe-bar strong')?.textContent || 'Impressão';
-      let conteudo = html;
-      if (!conteudo && src && src !== 'about:blank') {
-        try {
-          const resp = await fetch(src, { credentials: 'same-origin' });
-          conteudo = resp.ok ? await resp.text() : '';
-        } catch { conteudo = ''; }
-      }
-      if (conteudo) {
-        window.GestorApp.printHtml(titulo, conteudo);
-        return;
-      }
+      soltar();
+      if (conteudo) window.GestorApp.printHtml(titulo, conteudo);
+      return;
     }
+    if (!conteudo) {
+      soltar();
+      return;
+    }
+    document.getElementById('gestor-print-frame')?.remove();
     const tmp = document.createElement('iframe');
+    tmp.id = 'gestor-print-frame';
     tmp.setAttribute('aria-hidden', 'true');
-    tmp.style.cssText = 'position:fixed;width:0;height:0;border:0;left:0;bottom:0';
-    const disparar = () => {
-      try {
-        tmp.contentWindow.focus();
-        tmp.contentWindow.print();
-      } catch { /* ignore */ }
-      setTimeout(() => tmp.remove(), 1500);
-    };
-    tmp.addEventListener('load', disparar, { once: true });
+    // Quadro com tamanho real. Largura ou altura zero, e o diálogo modal aberto,
+    // fazem o Chrome gravar a página do painel — que sai em branco.
+    tmp.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;border:0;background:#fff;z-index:2147483000';
     document.body.appendChild(tmp);
-    if (html) tmp.srcdoc = html;
-    else if (src && src !== 'about:blank') tmp.src = src;
-    else {
+    const doc = tmp.contentDocument || tmp.contentWindow.document;
+    doc.open();
+    doc.write(conteudo);
+    doc.close();
+    const aberto = !!dlg.open;
+    if (aberto) {
+      try { dlg.close(); } catch { /* ignore */ }
+    }
+    const imgs = [...(tmp.contentDocument?.images || [])].filter((img) => !img.complete);
+    await Promise.race([
+      Promise.all(imgs.map((img) => new Promise((r) => {
+        img.addEventListener('load', r, { once: true });
+        img.addEventListener('error', r, { once: true });
+      }))),
+      new Promise((r) => setTimeout(r, 700)),
+    ]);
+    await new Promise((r) => setTimeout(r, 40));
+    let limpou = false;
+    const restaurar = () => {
+      if (limpou) return;
+      const emPapel = tmp.contentWindow && tmp.contentWindow.matchMedia('print').matches;
+      if (emPapel) return;
+      limpou = true;
       tmp.remove();
-      try { frame.contentWindow?.focus(); frame.contentWindow?.print(); } catch { /* ignore */ }
+      delete dlg.dataset.imprimindo;
+      if (aberto) {
+        try { if (!dlg.open) dlg.showModal(); } catch { /* ignore */ }
+      }
+    };
+    tmp.contentWindow.addEventListener('afterprint', () => setTimeout(restaurar, 0), { once: true });
+    const papel = tmp.contentWindow.matchMedia('print');
+    papel.addEventListener('change', (ev) => { if (!ev.matches) setTimeout(restaurar, 0); });
+    try {
+      tmp.contentWindow.focus();
+      tmp.contentWindow.print();
+    } catch {
+      limpou = true;
+      tmp.remove();
+      delete dlg.dataset.imprimindo;
+      if (aberto) {
+        try { if (!dlg.open) dlg.showModal(); } catch { /* ignore */ }
+      }
     }
   };
 

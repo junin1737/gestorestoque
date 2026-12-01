@@ -1400,7 +1400,7 @@ function htmlPdf(doc, empresa, opcoes = {}) {
   .assina{margin-top:26px}
   .linha{border-bottom:1px solid #152033;height:28px;width:${termico ? '100%' : '220px'}}
   button{margin:0 0 12px;padding:8px 14px}
-  @media print { body{margin:0;padding:0;max-width:none;width:auto} button{display:none} }
+  @media print { html,body{height:auto;overflow:visible;margin:0;padding:0;max-width:none;width:auto;background:#fff;color:#152033} button{display:none} }
 </style></head><body>
   <button type="button" onclick="if(parent!==window){parent.postMessage({tipo:'gestor-imprimir'}, location.origin)}else{window.print()}">Imprimir / Salvar PDF</button>
   <header class="loja">

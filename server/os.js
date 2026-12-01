@@ -2412,9 +2412,9 @@ function htmlImpressao(os, loja, opcoes = {}) {
   .termo{font-size:10.5px;color:#5c6b7a;margin-top:12px}
   button{margin:12px;padding:8px 14px;font:inherit}
   @media print {
-    body{background:#fff}
+    html,body{height:auto;overflow:visible;background:#fff;color:#152033}
     button{display:none}
-    .folha{width:auto;min-height:0;margin:0;box-shadow:none}
+    .folha{width:auto;min-height:0;margin:0;box-shadow:none;background:#fff;color:#152033}
     .folha.meia .miolo{height:auto;min-height:0;overflow:visible}
     .folha.meia .miolo:after{top:140.5mm}
     .folha.meia.fechamento .miolo:after{content:none}
