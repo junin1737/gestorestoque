@@ -452,6 +452,8 @@ const Condicionais = (() => {
   let itensNovos = [];
   let editandoId = 0;
   let validadeObrigatoria = false;
+  let exigeEstoque = false;
+  let configCondPronta = false;
   let descontoExtra = 0;
   let acrescimoExtra = 0;
   let pecaAtual = null;
@@ -507,7 +509,11 @@ const Condicionais = (() => {
 
   async function carregarConfigCond() {
     const res = await api('/condicionais/config');
-    if (res.ok) validadeObrigatoria = !!res.validade_obrigatoria;
+    if (res.ok) {
+      validadeObrigatoria = !!res.validade_obrigatoria;
+      exigeEstoque = !!res.somente_com_estoque;
+      configCondPronta = true;
+    }
     marcarValidade();
   }
 
@@ -844,7 +850,8 @@ const Condicionais = (() => {
     limparDialogoItem();
   }
 
-  function incluirPeca(item) {
+  async function incluirPeca(item) {
+    if (!configCondPronta) await carregarConfigCond();
     const tot = totaisItem();
     const msg = $('#cond-item-msg');
     if (!(tot.qtd > 0)) {
@@ -855,8 +862,8 @@ const Condicionais = (() => {
       if (msg) msg.textContent = 'Informe o valor unitário.';
       return;
     }
-    // Serviço (ID_TIPOITEM 9) não tem saldo nem reserva: não passa pela conferência de estoque.
-    if (!item.servico && Number.isFinite(Number(item.qtd_disponivel))) {
+    // Serviço não reserva. Produto sem saldo só é barrado com "pesquisar somente com estoque" marcado.
+    if (exigeEstoque && !item.servico && Number.isFinite(Number(item.qtd_disponivel))) {
       const livre = restante(item);
       if (!(livre > 0)) {
         if (msg) msg.textContent = `${item.descricao} está sem estoque. Não é possível lançar.`;

@@ -3646,7 +3646,11 @@ router.get('/condicionais/clientes', LANCAR_CONDICIONAL, async (req, res) => {
 });
 
 router.get('/condicionais/config', VER_CONDICIONAL, (_req, res) => {
-  res.json({ ok: true, validade_obrigatoria: condicionais.validadeObrigatoria() });
+  res.json({
+    ok: true,
+    validade_obrigatoria: condicionais.validadeObrigatoria(),
+    somente_com_estoque: lerSomenteComEstoque(loadAppConfig()) === 1,
+  });
 });
 
 router.get('/condicionais/vendedores', LANCAR_CONDICIONAL, async (req, res) => {

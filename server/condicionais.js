@@ -873,7 +873,8 @@ async function criar({ idCliente, idFuncionario, obs, itens, validade, idStatus,
             }
             if (!prod.length) throw new Error(`${servico ? 'Serviço' : 'Produto'} ${it.id} não encontrado.`);
             const nome = String(prod[0].DESCRICAO || it.id).trim();
-            if (!servico && !estoqueVisto.has(it.id)) {
+            const exigeEstoque = Number(appCfg?.somente_com_estoque ?? loadAppConfig().somente_com_estoque) === 1;
+            if (exigeEstoque && !servico && !estoqueVisto.has(it.id)) {
               estoqueVisto.add(it.id);
               const disponivel = disponivelDe(prod[0], temReserv);
               const pedido = pedidoPorId.get(it.id) || it.qtd;
@@ -1123,7 +1124,8 @@ async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, valid
         }
         const pedidoPorId = new Map();
         for (const it of itensOk) pedidoPorId.set(it.id, (pedidoPorId.get(it.id) || 0) + it.qtd);
-        for (const [idProd, qtdPed] of pedidoPorId) {
+        const exigeEstoque = Number(appCfg?.somente_com_estoque ?? loadAppConfig().somente_com_estoque) === 1;
+        for (const [idProd, qtdPed] of (exigeEstoque ? pedidoPorId : [])) {
           if (await ehServicoNaBase(tx, t, idProd)) continue;
           const prod = await query(tx, `
             SELECT FIRST 1 E.DESCRICAO, P.QTD_ATUAL ${temReserv ? ', P.QTD_RESERV' : ''}
