@@ -1738,7 +1738,9 @@ async function salvar(body, usuario, opcoes = {}) {
     if (entrada.id_tecnico && !funcs.get(entrada.id_tecnico)?.tecnico && entrada.id_tecnico !== atual?.id_tecnico) {
       throw new Error('Escolha um funcionário com a função Técnico no cadastro.');
     }
-    const enviada = !!atual?.id_pedido;
+    // Sincronizado com o condicional: os itens moram no pedido e podem ser alterados pela O.S.
+    const sincronizada = !!atual?.id_pedido && lerSincronizarOsCond() && !atual?.importada;
+    const enviada = !!atual?.id_pedido && !sincronizada;
     if (enviada) {
       // Depois de ir para a venda, itens, valores e cliente ficam como foram enviados.
       entrada.itens = atual.itens;
@@ -1844,7 +1846,7 @@ async function salvar(body, usuario, opcoes = {}) {
           JSON.stringify(cli.dados).slice(0, 6000), codigo,
         ]);
       }
-      if (!enviada) {
+      if (!enviada && !sincronizada) {
         await query(tx, 'DELETE FROM GESTOR_OS_ITEM WHERE ID_OS = ?', [codigo]);
         for (const it of calc.itens) {
           const idItem = await gerar(tx, 'GESTOR_GEN_OS_ITEM');
@@ -1900,6 +1902,34 @@ async function salvar(body, usuario, opcoes = {}) {
       avisos.push(...await avisarEquipeEntrega(db, resultado.codigo, resultado.colaborador, usuario));
     } else if (resultado.colaborador) {
       avisos.push(...await avisarColaborador(db, resultado.codigo, resultado.colaborador.id, resultado.papel, usuario));
+    }
+    if (sincronizada) {
+      // Itens da O.S sincronizada vão para o condicional ligado (cabeçalho do condicional mantido).
+      const cond = require('./condicionais');
+      const doc = await cond.detalhe(atual.id_pedido);
+      await cond.atualizar(atual.id_pedido, {
+        idCliente: doc.id_cliente,
+        idFuncionario: doc.id_funcionario,
+        obs: doc.obs,
+        validade: doc.validade_iso || '',
+        idStatus: doc.status,
+        idParcela: doc.id_parcela || 1,
+        frete: doc.frete,
+        desconto: doc.desconto_geral,
+        acrescimo: doc.acrescimo_geral,
+        daOs: true,
+        itens: calc.itens.map((it) => ({
+          id_item: it.id < 0 ? -it.id : undefined,
+          id_identificador: it.id_identificador,
+          qtd: it.qtd,
+          prc_venda: it.vlr_unit,
+          desconto: it.desc_item,
+          acrescimo: it.acres_item,
+        })),
+      });
+      await query(db, 'UPDATE GESTOR_OS SET TOTAL_PRODUTOS = ?, TOTAL_SERVICOS = ?, TOTAL = ? WHERE ID_OS = ?', [
+        calc.totais.bruto_produtos, calc.totais.bruto_servicos, calc.totais.total, resultado.codigo,
+      ]);
     }
     return { id: resultado.codigo, avisos };
   });

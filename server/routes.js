@@ -3645,6 +3645,10 @@ router.get('/condicionais/clientes', LANCAR_CONDICIONAL, async (req, res) => {
   }
 });
 
+router.get('/condicionais/config', VER_CONDICIONAL, (_req, res) => {
+  res.json({ ok: true, validade_obrigatoria: condicionais.validadeObrigatoria() });
+});
+
 router.get('/condicionais/vendedores', LANCAR_CONDICIONAL, async (req, res) => {
   try {
     res.json({ ok: true, itens: await condicionais.listarVendedores() });

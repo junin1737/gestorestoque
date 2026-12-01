@@ -451,6 +451,7 @@ const Condicionais = (() => {
   let clienteNome = '';
   let itensNovos = [];
   let editandoId = 0;
+  let validadeObrigatoria = false;
   let descontoExtra = 0;
   let acrescimoExtra = 0;
   let pecaAtual = null;
@@ -495,6 +496,19 @@ const Condicionais = (() => {
     if (!el || el.tagName !== 'TEXTAREA') return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, 42), 260)}px`;
+  }
+
+  function marcarValidade() {
+    const rotulo = $('#cond-validade-rotulo');
+    const campo = $('#cond-validade');
+    if (rotulo) rotulo.textContent = validadeObrigatoria ? 'Validade *' : 'Validade';
+    if (campo) campo.required = validadeObrigatoria;
+  }
+
+  async function carregarConfigCond() {
+    const res = await api('/condicionais/config');
+    if (res.ok) validadeObrigatoria = !!res.validade_obrigatoria;
+    marcarValidade();
   }
 
   function tituloFormulario() {
@@ -1073,6 +1087,10 @@ const Condicionais = (() => {
     });
     $('#cond-salvar')?.addEventListener('click', async () => {
       const msg = $('#cond-form-msg');
+      if (validadeObrigatoria && !$('#cond-validade')?.value) {
+        if (msg) msg.textContent = 'Informe a validade.';
+        return;
+      }
       const idStatus = String($('#cond-lanc-status')?.value || '');
       const caminho = editandoId ? `/condicionais/${encodeURIComponent(editandoId)}` : '/condicionais';
       const res = await api(caminho, {
@@ -1147,6 +1165,7 @@ const Condicionais = (() => {
     const det = $('#cond-detalhe');
     if (det) det.hidden = true;
     carregarVendedores();
+    carregarConfigCond();
     abrirLista();
     renderItensNovos();
   }

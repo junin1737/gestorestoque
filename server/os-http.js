@@ -65,14 +65,24 @@ router.get('/os/config', rota(() => ({
   perfil: os.perfilServicos(),
   aceita_servico_condicional: os.lerAceitaServico(),
   sincronizar_os_condicional: os.lerSincronizarOsCond(),
+  validade_obrigatoria: require('./condicionais').validadeObrigatoria(),
 })));
 router.post('/os/config', rota((req) => {
-  const out = { limites: os.lerLimites(), aceita_servico_condicional: os.lerAceitaServico(), sincronizar_os_condicional: os.lerSincronizarOsCond() };
+  const condicionais = require('./condicionais');
+  const out = {
+    limites: os.lerLimites(),
+    aceita_servico_condicional: os.lerAceitaServico(),
+    sincronizar_os_condicional: os.lerSincronizarOsCond(),
+    validade_obrigatoria: condicionais.validadeObrigatoria(),
+  };
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'aceita_servico_condicional')) {
     out.aceita_servico_condicional = os.salvarAceitaServico(req.body.aceita_servico_condicional);
   }
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'sincronizar_os_condicional')) {
     out.sincronizar_os_condicional = os.salvarSincronizarOsCond(req.body.sincronizar_os_condicional);
+  }
+  if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'validade_obrigatoria')) {
+    out.validade_obrigatoria = condicionais.salvarValidadeObrigatoria(req.body.validade_obrigatoria);
   }
   if (req.body && (req.body.item != null || req.body.geral != null)) {
     if (!req.usuario?.supervisor) throw new Error('Só o supervisor altera os limites de desconto.');

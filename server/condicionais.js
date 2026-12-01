@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const {
   withDb, query, hasTable, columnExists, activeTargets, writeTargets, withTransaction, nextGenIdSincronizado, refreshTables,
 } = require('./db');
-const { loadAppConfig } = require('./config');
+const { loadAppConfig, saveAppConfig } = require('./config');
 const { sqlTimestamp, sqlDate, sqlTime } = require('./datetime');
 
 /** O Clipp numera pelo primeiro; o trigger XX_TR_INC_PED_I da integração ManagePro, pelo segundo. */
@@ -491,6 +491,17 @@ async function buscarPecas(q) {
   });
 }
 
+/** Desligada por padrão: o condicional salva sem data. Só exige quando o parâmetro está ligado. */
+function validadeObrigatoria() {
+  return Number(loadAppConfig().cond_validade_obrigatoria) === 1;
+}
+
+function salvarValidadeObrigatoria(valor) {
+  const on = valor === true || valor === 1 || valor === '1' || valor === 'S' || valor === 'true';
+  saveAppConfig({ ...loadAppConfig(), cond_validade_obrigatoria: on ? 1 : 0 });
+  return validadeObrigatoria();
+}
+
 function dataInformada(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
   if (!m) return null;
@@ -797,12 +808,12 @@ async function criar({ idCliente, idFuncionario, obs, itens, validade, idStatus,
   if (!num(idFuncionario)) throw new Error('Informe o vendedor.');
   if (!itensOk.length) throw new Error('Inclua ao menos uma peça.');
   const dtValidade = dataInformada(validade);
-  if (!dtValidade) throw new Error('Informe a validade.');
+  if (!dtValidade && validadeObrigatoria()) throw new Error('Informe a validade.');
   if (!num(idParcela)) throw new Error('Informe a forma de pagamento.');
   return withDb(async (db, appCfg) => {
     if (!hasTable('TB_PEDIDO_VENDA')) throw new Error('Esta base não tem pedido de venda.');
     const temValidade = await columnExists(db, 'TB_PEDIDO_VENDA', 'DT_VALIDA');
-    if (!temValidade) throw new Error('Esta base não tem o campo de validade no pedido.');
+    if (dtValidade && !temValidade) throw new Error('Esta base não tem o campo de validade no pedido.');
     const t = writeTargets(appCfg)[0]?.tables;
     if (!t) throw new Error('Estoque não encontrado nesta base.');
     const idStatusPedido = await resolverStatus(db, idStatus);
@@ -826,13 +837,14 @@ async function criar({ idCliente, idFuncionario, obs, itens, validade, idStatus,
       try {
         return await withTransaction(db, async (tx) => {
           const id = await proximoIdPedido(tx);
-          const colsValidade = temValidade ? ', DT_VALIDA' : '';
-          const valValidade = temValidade ? ', ?' : '';
+          const gravaValidade = temValidade && !!dtValidade;
+          const colsValidade = gravaValidade ? ', DT_VALIDA' : '';
+          const valValidade = gravaValidade ? ', ?' : '';
           const paramsPedido = [
             num(idCliente), num(idFuncionario), id, pagamento.id_parcela, pagamento.id_fmapgto,
             idStatusPedido, idModulo, String(obs || '').slice(0, 4000) || null,
           ];
-          if (temValidade) paramsPedido.push(dtValidade);
+          if (gravaValidade) paramsPedido.push(dtValidade);
           await query(tx, `
             INSERT INTO TB_PEDIDO_VENDA (
               ID_CLIENTE, ID_VENDEDOR, ID_PEDIDO, DT_PEDIDO, HR_PEDIDO,
@@ -1058,7 +1070,7 @@ async function condicionalFinalizado(db, idPedido) {
   return rows.length > 0;
 }
 
-async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, validade, idStatus, idParcela, frete, desconto, acrescimo }) {
+async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, validade, idStatus, idParcela, frete, desconto, acrescimo, daOs = false }) {
   const codigo = num(idPedido);
   if (!codigo) throw new Error('Condicional inválido.');
   const itensOk = (itens || []).map((it) => ({
@@ -1073,7 +1085,7 @@ async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, valid
   if (!num(idFuncionario)) throw new Error('Informe o vendedor.');
   if (!itensOk.length) throw new Error('Inclua ao menos uma peça.');
   const dtValidade = dataInformada(validade);
-  if (!dtValidade) throw new Error('Informe a validade.');
+  if (!dtValidade && !daOs && validadeObrigatoria()) throw new Error('Informe a validade.');
   if (!num(idParcela)) throw new Error('Informe a forma de pagamento.');
   return withDb(async (db, appCfg) => {
     if (!hasTable('TB_PEDIDO_VENDA')) throw new Error('Esta base não tem pedido de venda.');
@@ -1201,9 +1213,11 @@ async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, valid
           num(idCliente), num(idFuncionario), pagamento.id_parcela, pagamento.id_fmapgto,
           idStatusPedido, String(obs || '').slice(0, 4000) || null,
         ];
-        if (temValidade) {
+        if (temValidade && dtValidade) {
           sets.push('DT_VALIDA = ?');
           paramsCab.push(dtValidade);
+        } else if (temValidade && !dtValidade && !daOs) {
+          sets.push('DT_VALIDA = NULL');
         }
         paramsCab.push(codigo);
         await query(tx, `UPDATE TB_PEDIDO_VENDA SET ${sets.join(', ')} WHERE ID_PEDIDO = ?`, paramsCab);
@@ -1519,6 +1533,8 @@ module.exports = {
   listarPagamentos,
   criar,
   atualizar,
+  validadeObrigatoria,
+  salvarValidadeObrigatoria,
   gravarPedidoOS,
   selarCondicionaisAntigos: () => withDb((db) => selarCondicionaisAntigos(db)),
   alinharGeradorPedido: () => withDb((db) => alinharGeradorPedido(db)),

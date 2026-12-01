@@ -797,7 +797,8 @@ const Servicos = (() => {
   }
 
   function travada() {
-    return !!st.os?.id_pedido;
+    // Ligada a um condicional (Sincronizar O.S + Condicional): os itens podem ser alterados e vão para o condicional.
+    return !!st.os?.id_pedido && !st.os?.condicional;
   }
 
   function statusDe(id) {
@@ -1933,11 +1934,14 @@ const Servicos = (() => {
     const ev = Object.entries(res.eventos);
     const aceita = !!cfg?.aceita_servico_condicional;
     const sincroniza = !!cfg?.sincronizar_os_condicional;
+    const validadeObrigatoria = !!cfg?.validade_obrigatoria;
     const blocoCond = embutido ? `<section class="os-grupo"><header><h2>Condicional</h2></header><div class="corpo">
         <label class="os-linha" style="padding:11px 13px;border-radius:12px;background:var(--os-fill)">Aceita serviço no condicional<span class="os-esp"></span><button type="button" class="os-chave${aceita ? ' on' : ''}" id="cfg-aceita-servico" aria-pressed="${aceita}" aria-label="Aceita serviço no condicional"></button></label>
         <p class="os-legenda" style="margin:8px 0 0">Com esta opção, a busca do condicional inclui serviços (tipo 9), mesmo sem estoque. A impressão de uma venda que tenha serviço usa o formulário da O.S.</p>
         <label class="os-linha" style="padding:11px 13px;border-radius:12px;background:var(--os-fill);margin-top:12px">Sincronizar O.S + Condicional<span class="os-esp"></span><button type="button" class="os-chave${sincroniza ? ' on' : ''}" id="cfg-sincroniza-os-cond" aria-pressed="${sincroniza}" aria-label="Sincronizar O.S + Condicional"></button></label>
         <p class="os-legenda" style="margin:8px 0 0">Ligado: a O.S ligada a um pedido aparece também em Condicionais, e o condicional mostra defeito, solução, equipamento e técnico da O.S. Reprovar o condicional cancela a O.S, e cancelar a O.S reprova o condicional. Desligado: O.S e condicional ficam separados.</p>
+        <label class="os-linha" style="padding:11px 13px;border-radius:12px;background:var(--os-fill);margin-top:12px">Validade obrigatória<span class="os-esp"></span><button type="button" class="os-chave${validadeObrigatoria ? ' on' : ''}" id="cfg-validade-obrigatoria" aria-pressed="${validadeObrigatoria}" aria-label="Validade obrigatória"></button></label>
+        <p class="os-legenda" style="margin:8px 0 0">Desligada: o condicional salva sem data de validade. Ligada: é preciso informar a validade para salvar.</p>
       </div></section>` : '';
     alvo.innerHTML = `<div class="os">${embutido ? '' : abasHtml()}${blocoCond}<div class="os-cad">
       <section class="os-grupo"><header><h2>Mensagens</h2><span class="os-esp"></span><button type="button" class="ob sm pri" data-msg-nova>${ic('mais', 'p')}Nova</button></header>
@@ -1987,6 +1991,17 @@ const Servicos = (() => {
       b.classList.toggle('on', !!salvo.sincronizar_os_condicional);
       b.setAttribute('aria-pressed', String(b.classList.contains('on')));
       msg(salvo.sincronizar_os_condicional ? 'O.S e condicional passam a andar juntos.' : 'O.S e condicional voltam a ficar separados.');
+    });
+    $('#cfg-validade-obrigatoria', r)?.addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      const ligado = !b.classList.contains('on');
+      b.disabled = true;
+      const salvo = await api('/os/config', { method: 'POST', body: { validade_obrigatoria: ligado } });
+      b.disabled = false;
+      if (!salvo.ok) { msg(salvo.error || 'Não foi possível salvar.'); return; }
+      b.classList.toggle('on', !!salvo.validade_obrigatoria);
+      b.setAttribute('aria-pressed', String(b.classList.contains('on')));
+      msg(salvo.validade_obrigatoria ? 'A validade do condicional passa a ser obrigatória.' : 'A validade do condicional deixa de ser obrigatória.');
     });
     $$('[data-msg]', r).forEach((b) => b.addEventListener('click', () => { msgSel = { ...lista.find((x) => x.id === Number(b.dataset.msg)) }; deNovo(); }));
     $('[data-msg-nova]', r).addEventListener('click', () => { msgSel = { id: 0, titulo: '', texto: '', evento: 'atribuida', ativo: true }; deNovo(); });
