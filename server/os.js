@@ -1540,6 +1540,8 @@ async function listar(filtros = {}) {
         atrasada: os.atrasada,
         ordem: os.ordem,
         enviada: !!os.id_pedido,
+        // Sincronizado: o pedido é o condicional desta O.S, não uma venda já enviada.
+        condicional: lerSincronizarOsCond() && os.id_pedido ? os.id_pedido : null,
         cancelada: os.cancelada,
         importada: txt(r.IMPORTADA) === 'S',
       };
@@ -1562,12 +1564,46 @@ function perfilServicos() {
   }
 }
 
+/** Itens do condicional ligado, no formato dos itens da O.S (só leitura: são alterados no condicional). */
+async function itensDoPedidoLigado(db, idPedido) {
+  const t = activeTargets(loadAppConfig())[0]?.tables;
+  if (!t) return [];
+  const rows = await query(db, `
+    SELECT I.ID_ITEMPED, I.ID_IDENTIFICADOR, I.QTD_ITEM, I.VLR_UNIT, I.VLR_DESC, I.VLR_TOTAL,
+           E.DESCRICAO, E.UNI_MEDIDA, ${SQL_TIPO} AS TIPO
+    FROM TB_PED_VENDA_ITEM I
+    LEFT JOIN ${t.identificador} IDN ON IDN.ID_IDENTIFICADOR = I.ID_IDENTIFICADOR
+    LEFT JOIN ${t.estoque} E ON E.ID_ESTOQUE = IDN.ID_ESTOQUE
+    WHERE I.ID_PEDIDO = ? AND COALESCE(TRIM(I.ITEM_CANCEL), 'N') <> 'S'
+    ORDER BY I.ID_ITEMPED`, [num(idPedido)]);
+  return rows.map((r, i) => ({
+    id: -num(r.ID_ITEMPED),
+    seq: i + 1,
+    id_identificador: num(r.ID_IDENTIFICADOR),
+    descricao: txt(r.DESCRICAO),
+    tipo: TIPOS_SERVICO.includes(txt(r.TIPO)) ? 'S' : 'P',
+    unidade: txt(r.UNI_MEDIDA) || 'UN',
+    qtd: num(r.QTD_ITEM),
+    vlr_unit: num(r.VLR_UNIT),
+    desc_item: num(r.VLR_DESC),
+    acres_item: 0,
+    rateio_desc: 0,
+    rateio_acres: 0,
+    total: Math.round((num(r.VLR_TOTAL) - num(r.VLR_DESC)) * 100) / 100,
+  }));
+}
+
 async function lerOs(db, id) {
   const rows = await query(db, 'SELECT * FROM GESTOR_OS WHERE ID_OS = ?', [num(id)]);
   if (!rows.length) return null;
   const { funcs, porId } = await mapasApoio(db);
   const os = mapOs(rows[0], funcs, porId);
   os.itens = (await query(db, 'SELECT * FROM GESTOR_OS_ITEM WHERE ID_OS = ? ORDER BY SEQ, ID_ITEM', [os.id])).map(mapItem);
+  // Sincronizado com o condicional (ex.: DAVs do NEO): os itens moram no pedido; a O.S mostra os de lá.
+  if (!os.itens.length && os.id_pedido && lerSincronizarOsCond()) {
+    os.itens = await itensDoPedidoLigado(db, os.id_pedido);
+    os.itens_do_condicional = true;
+  }
   const calc = calcular(os);
   os.totais = calc.totais;
   os.historico = (await query(db, 'SELECT FIRST 200 * FROM GESTOR_OS_HISTORICO WHERE ID_OS = ? ORDER BY DT DESC, ID DESC', [os.id])).map((h) => ({
@@ -1583,6 +1619,7 @@ async function lerOs(db, id) {
   }
   await preencherCategoria(db, os);
   os.importada = os.id_pedido ? await require('./condicionais').pedidoImportado(db, os.id_pedido) : false;
+  os.condicional = lerSincronizarOsCond() && os.id_pedido ? os.id_pedido : null;
   return os;
 }
 

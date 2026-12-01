@@ -246,43 +246,73 @@ const Condicionais = (() => {
     const doc = res.condicional || {};
     const travado = ehFinalizado(doc);
     await carregarPagamentos();
-    const itens = (doc.itens || []).map((it) => `
-      <div class="cond-item">
-        <strong>${esc(it.descricao || 'Peça')}</strong>
-        <span class="hint">Qtd ${esc(it.qtd)} · ${money(it.prc_unit)}${Number(it.desconto) > 0 ? ` · desc. ${money(it.desconto)}` : ''} · ${money(Math.max(0, Number(it.total || 0) - Number(it.desconto || 0)))}</span>
-      </div>`).join('');
+    const pecas = (doc.itens || []).reduce((soma, it) => soma + Number(it.qtd || 0), 0);
+    const linhas = (doc.itens || []).map((it) => {
+      const liquido = Math.max(0, Number(it.total || 0) - Number(it.desconto || 0));
+      return `
+      <tr>
+        <td class="item"><strong>${esc(it.descricao || 'Peça')}</strong>${it.servico ? ' <span class="cond-tag-serv">Serviço</span>' : ''}</td>
+        <td class="num">${esc(it.qtd)}</td>
+        <td class="num">${money(it.prc_unit)}</td>
+        <td class="num">${Number(it.desconto) > 0 ? money(it.desconto) : '—'}</td>
+        <td class="num"><b>${money(liquido)}</b></td>
+      </tr>`;
+    }).join('');
+    const desc = descontoDocumento(doc);
+    const acres = acrescimoDocumento(doc);
     box.innerHTML = `
-      <div class="cond-form-head">
-        <h3>Condicional ${esc(doc.id)} <span class="cond-pill ${classeStatus(doc.status_label)}">${esc(doc.status_label || '')}</span></h3>
-        <button type="button" class="btn small" id="cond-fechar-detalhe">Fechar</button>
-      </div>
-      <div class="cond-ficha">
-        <p class="cond-meta"><strong>${esc(doc.cliente || 'Sem cliente')}</strong> · ${esc(doc.data || '—')} ${esc(doc.horario || '')} · ${esc(doc.vendedor || 'sem vendedor')}</p>
-        <p class="hint">Validade ${esc(doc.validade || '—')}</p>
-        ${doc.obs ? `<p class="cond-obs-ficha">${esc(doc.obs)}</p>` : ''}
-        ${htmlDadosOs(doc.os)}
-        ${travado ? '<p class="hint">Condicional importado. Não pode ser editado nem cancelado.</p>' : `
-        <div class="cond-detalhe-campos">
-          <label class="cond-filtro">Situação
-            <select id="cond-detalhe-status">${opcoesStatus(doc.status)}</select>
-          </label>
-          <label class="cond-filtro">Pagamento
-            <select id="cond-detalhe-pagamento">${opcoesPagamento(doc.id_parcela)}</select>
-          </label>
-        </div>`}
-        <p class="hint" id="cond-detalhe-msg">${esc(aviso)}</p>
-        <div class="cond-acoes">
-          ${travado ? '' : '<button type="button" class="btn" id="cond-editar">Editar</button><button type="button" class="btn primary" id="cond-salvar-status">Salvar</button>'}
-          ${doc.pode_reprovar && !travado ? '<button type="button" class="btn danger" id="cond-reprovar">Reprovar</button>' : ''}
-          <button type="button" class="btn" data-pdf="${esc(doc.id)}">Gerar PDF</button>
-          <button type="button" class="btn" data-wa="${esc(doc.id)}" data-fone="${esc(doc.telefone || '')}">WhatsApp</button>
+      <div class="cond-form-v2 cond-ficha-v2">
+        <div class="cond-card">
+          <div class="cond-form-head">
+            <div class="cond-form-tit">
+              <h3>Condicional ${esc(doc.id)} <span class="cond-pill ${classeStatus(doc.status_label)}">${esc(doc.status_label || '')}</span>${doc.os ? ` <span class="cond-tag-os">O.S ${esc(doc.os.id)}</span>` : ''}</h3>
+              <p class="cond-ficha-cli"><strong>${esc(doc.cliente || 'Sem cliente')}</strong>${doc.telefone ? ` · ${esc(doc.telefone)}` : ''}</p>
+            </div>
+            <div class="cond-form-acoes">
+              <button type="button" class="btn" data-wa="${esc(doc.id)}" data-fone="${esc(doc.telefone || '')}">WhatsApp</button>
+              <button type="button" class="btn" data-pdf="${esc(doc.id)}">PDF</button>
+              ${travado ? '' : '<button type="button" class="btn" id="cond-editar">Editar</button>'}
+              <button type="button" class="btn" id="cond-fechar-detalhe">Fechar</button>
+            </div>
+          </div>
+          <div class="cond-ficha-dados">
+            <div><span>Saída</span><strong>${esc(doc.data || '—')} ${esc(doc.horario || '')}</strong></div>
+            <div><span>Validade</span><strong>${esc(doc.validade || '—')}</strong></div>
+            <div><span>Vendedor</span><strong>${esc(doc.vendedor || '—')}</strong></div>
+            <div><span>Peças</span><strong>${esc(pecas)}</strong></div>
+          </div>
+          ${doc.obs ? `<div class="cond-ficha-bloco"><span>Observação do cliente</span><p class="cond-obs-ficha">${esc(doc.obs)}</p></div>` : ''}
+          ${htmlDadosOs(doc.os)}
         </div>
-        <p><strong>Peças:</strong> ${esc((doc.itens || []).reduce((s, it) => s + Number(it.qtd || 0), 0))}</p>
-        ${itens || '<p class="hint">Sem peças.</p>'}
-        ${Number(doc.frete) > 0 ? `<p><strong>Frete:</strong> ${money(doc.frete)}</p>` : ''}
-        ${descontoDocumento(doc) > 0 ? `<p><strong>Desconto:</strong> ${money(descontoDocumento(doc))}</p>` : ''}
-        ${acrescimoDocumento(doc) > 0 ? `<p><strong>Acréscimo:</strong> ${money(acrescimoDocumento(doc))}</p>` : ''}
-        <p><strong>Total:</strong> ${money(doc.total)}</p>
+        <div class="cond-card cond-card-itens">
+          <div class="cond-grade-head"><h3>Itens</h3></div>
+          <div class="cond-grade-wrap">
+            <table class="cond-grade cond-grade-ficha">
+              <thead><tr><th>Item</th><th class="num">Qtd</th><th class="num">Unitário</th><th class="num">Desconto</th><th class="num">Total</th></tr></thead>
+              <tbody>${linhas || '<tr><td class="cond-grade-vazio" colspan="5">Sem itens.</td></tr>'}</tbody>
+            </table>
+          </div>
+          <div class="cond-ficha-totais">
+            ${Number(doc.frete) > 0 ? `<span>Frete <b>${money(doc.frete)}</b></span>` : ''}
+            ${desc > 0 ? `<span>Desconto <b>${money(desc)}</b></span>` : ''}
+            ${acres > 0 ? `<span>Acréscimo <b>${money(acres)}</b></span>` : ''}
+            <span class="cond-ficha-total">Total <b>${money(doc.total)}</b></span>
+          </div>
+        </div>
+        ${travado ? '<div class="cond-card"><p class="hint" style="margin:0">Condicional importado. Não pode ser editado nem cancelado.</p></div>' : `
+        <div class="cond-card">
+          <div class="cond-grade-head" style="padding:0 0 0.6rem"><h3>Fechamento</h3><span class="hint">Quando o cliente devolver ou ficar com as peças</span></div>
+          <div class="cond-fechamento">
+            <label><span>Situação</span><select id="cond-detalhe-status">${opcoesStatus(doc.status)}</select></label>
+            <label><span>Pagamento</span><select id="cond-detalhe-pagamento">${opcoesPagamento(doc.id_parcela)}</select></label>
+            <div class="cond-fechamento-btns">
+              ${doc.pode_reprovar ? '<button type="button" class="btn danger" id="cond-reprovar">Reprovar</button>' : ''}
+              <button type="button" class="btn primary" id="cond-salvar-status">Salvar</button>
+            </div>
+          </div>
+          <p class="hint" id="cond-detalhe-msg">${esc(aviso)}</p>
+        </div>`}
+        ${travado ? `<p class="hint" id="cond-detalhe-msg">${esc(aviso)}</p>` : ''}
       </div>`;
     ligarAcoes(box);
     $('#cond-fechar-detalhe')?.addEventListener('click', () => fecharNovo());

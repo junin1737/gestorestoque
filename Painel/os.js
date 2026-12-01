@@ -284,7 +284,7 @@ const Servicos = (() => {
       <div class="cli">${esc(o.cliente || '—')}</div>
       <div class="eq">${ic('monitor', 'p')}<span>${esc(o.equipamento || '')}</span></div>
       <div class="l3">${tec}${o.previsao ? `<span class="prev">${ic('cal', 'p')}${o.atrasada ? 'Venceu ' : ''}${diaMes(o.previsao)}</span>` : '<span class="prev">sem previsão</span>'}
-        ${o.cancelada ? '<span class="canc">Cancelada</span>' : (o.enviada ? '<span class="env" title="Já está na venda gerencial">na venda</span>' : '')}</div>
+        ${o.cancelada ? '<span class="canc">Cancelada</span>' : (o.condicional ? `<span class="env" title="Ligada ao condicional ${o.condicional}">condicional ${o.condicional}</span>` : (o.enviada ? '<span class="env" title="Já está na venda gerencial">na venda</span>' : ''))}</div>
     </article>`;
   }
 
@@ -860,7 +860,7 @@ const Servicos = (() => {
     raizEl().innerHTML = `<div class="os">
       <div class="os-topo"><button type="button" class="ob ghost" data-os-voltar>${ic('esq', 'p')}Quadro</button><span class="os-esp"></span>
         ${o.cancelada ? `<span class="os-cancelada-tag">${ic('x', 'p')}Cancelada</span>` : ''}
-        ${o.importada ? `<span class="os-travada">${ic('cadeado', 'p')}Importada na venda. Não pode ser editada nem cancelada.</span>` : (tr ? `<span class="os-travada">${ic('venda', 'p')}Na venda gerencial · pedido ${o.id_pedido}</span>` : '')}</div>
+        ${o.importada ? `<span class="os-travada">${ic('cadeado', 'p')}Importada na venda. Não pode ser editada nem cancelada.</span>` : (o.condicional ? `<span class="os-travada">${ic('venda', 'p')}Ligada ao condicional ${o.condicional} · os itens são alterados lá</span>` : (tr ? `<span class="os-travada">${ic('venda', 'p')}Na venda gerencial · pedido ${o.id_pedido}</span>` : ''))}</div>
       <div class="os-edit"><div>${cab}${cli}${eq}<section class="os-grupo" id="os-itens"></section><section class="os-grupo" id="os-totais"></section></div>
       <aside class="os-lateral" style="display:grid;gap:14px" id="os-lateral"></aside></div></div>`;
     renderItens();
