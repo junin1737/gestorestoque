@@ -204,24 +204,37 @@ async function listarStatus(db) {
   }));
 }
 
-/** Número do condicional e/ou nome do cliente. Número curto também procura no nome. */
-function montarBuscaPedido(busca) {
+/** Número do condicional, nome ou apelido do cliente. Número curto também procura no nome. */
+function montarBuscaPedido(busca, temApelido) {
   const termo = String(busca || '').trim();
   if (!termo) return null;
+  const apelido = temApelido
+    ? ` OR EXISTS (SELECT 1 FROM GESTOR_CLI_APELIDO AP WHERE AP.ID_CLIENTE = CL.ID_CLIENTE AND UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?))`
+    : '';
   const n = Number(termo);
   const idOk = /^\d+$/.test(termo) && Number.isSafeInteger(n) && n > 0 && n <= 2147483647;
   if (idOk) {
     return {
-      where: ['(P.ID_PEDIDO = ? OR UPPER(COALESCE(CL.NOME, \'\')) CONTAINING UPPER(?))'],
-      params: [n, termo],
+      where: [`(P.ID_PEDIDO = ? OR UPPER(COALESCE(CL.NOME, '')) CONTAINING UPPER(?)${apelido})`],
+      params: temApelido ? [n, termo, termo] : [n, termo],
     };
   }
   const partes = termo.split(/\s+/).map((p) => p.trim()).filter(Boolean);
   const lista = partes.length ? partes : [termo];
   return {
-    where: lista.map(() => 'UPPER(COALESCE(CL.NOME, \'\')) CONTAINING UPPER(?)'),
-    params: lista,
+    where: lista.map(() => `(UPPER(COALESCE(CL.NOME, '')) CONTAINING UPPER(?)${apelido})`),
+    params: lista.flatMap((p) => (temApelido ? [p, p] : [p])),
   };
+}
+
+async function tabelaApelido(db) {
+  try {
+    await require('./clientes').ensureApelido(db);
+    return true;
+  } catch (e) {
+    console.warn('Apelido:', e.message);
+    return false;
+  }
 }
 
 /**
@@ -253,7 +266,7 @@ async function listar(statusFiltro, busca) {
       where.push('P.ID_STATUS = ?');
       params.push(Number(filtro));
     }
-    const extra = montarBuscaPedido(busca);
+    const extra = montarBuscaPedido(busca, await tabelaApelido(db));
     if (extra) {
       where.push(...extra.where);
       params.push(...extra.params);
@@ -404,14 +417,18 @@ async function buscarClientes(q) {
   const termo = String(q || '').trim();
   if (termo.length < 1) return [];
   return withDb(async (db) => {
+    const temApelido = await tabelaApelido(db);
     const rows = await query(db, `
-      SELECT FIRST 12 ID_CLIENTE, NOME, FONE_CELUL, FONE_RESID
-      FROM TB_CLIENTE
-      WHERE UPPER(NOME) CONTAINING UPPER(?)
-      ORDER BY NOME`, [termo]);
+      SELECT FIRST 12 C.ID_CLIENTE, C.NOME, C.FONE_CELUL, C.FONE_RESID${temApelido ? ', AP.APELIDO' : ''}
+      FROM TB_CLIENTE C
+      ${temApelido ? 'LEFT JOIN GESTOR_CLI_APELIDO AP ON AP.ID_CLIENTE = C.ID_CLIENTE' : ''}
+      WHERE UPPER(C.NOME) CONTAINING UPPER(?)
+        ${temApelido ? `OR UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?)` : ''}
+      ORDER BY C.NOME`, temApelido ? [termo, termo] : [termo]);
     return rows.map((r) => ({
       id_cliente: num(r.ID_CLIENTE),
       nome: String(r.NOME || '').trim(),
+      apelido: String(r.APELIDO || '').trim(),
       telefone: foneCliente(r),
     }));
   });

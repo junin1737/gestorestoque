@@ -849,4 +849,5 @@ module.exports = {
   detalhe,
   salvar,
   aniversariantes,
+  ensureApelido,
 };

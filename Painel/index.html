@@ -12,12 +12,12 @@
   <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=313" />
+  <link rel="stylesheet" href="styles.css?v=314" />
   <link rel="stylesheet" href="dashboard.css?v=3" />
   <link rel="stylesheet" href="os.css?v=9" />
   <link rel="stylesheet" href="clientes.css?v=2" />
   <link rel="stylesheet" href="estoque.css?v=7" />
-  <link rel="stylesheet" href="importacao-nfe.css?v=258" />
+  <link rel="stylesheet" href="importacao-nfe.css?v=259" />
 </head>
 <body>
   <div id="app">
@@ -659,13 +659,13 @@
                     <button type="button" class="imp-chip-btn" id="imp-itens-verificados">Conferidos</button>
                     <button type="button" class="imp-chip-btn" id="imp-itens-sem-vinculo">Sem vínculo</button>
                     <button type="button" class="imp-chip-btn" id="imp-itens-novos">Produtos novos</button>
+                    <button type="button" class="btn" id="imp-btn-conferir-todos">Conferir todos</button>
                   </div>
                   <div class="imp-itens-actions">
                     <label class="imp-busca imp-busca-item">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                       <input type="search" id="imp-itens-busca" placeholder="Buscar item" autocomplete="off" />
                     </label>
-                    <button type="button" class="btn" id="imp-btn-conferir-todos">Conferir todos</button>
                     <button type="button" class="btn" id="imp-btn-add-item" hidden>+ Item</button>
                   </div>
                 </div>
@@ -1259,6 +1259,13 @@
               <p class="hint">Gere o QR Code e leia no WhatsApp do celular que vai disparar as mensagens e os relatórios. Em Aparelhos conectados, use Conectar aparelho.</p>
               <button type="button" class="btn primary" id="cfg-wpp-qr">Gerar QR Code</button>
               <img id="cfg-wpp-qrcode" class="wpp-qr" alt="QR Code do WhatsApp" hidden />
+              <label>Aviso ao cliente
+                <select id="cfg-wpp-aviso">
+                  <option value="perguntar">Perguntar antes de enviar</option>
+                  <option value="auto">Enviar sem perguntar</option>
+                </select>
+              </label>
+              <p class="hint">Em Perguntar, toda tela confirma “Deseja notificar o cliente pelo WhatsApp?” antes de disparar. Em Enviar sem perguntar, a mensagem sai direto.</p>
             </div>
             <div class="pref-card">
               <h3>Instagram</h3>
@@ -1277,7 +1284,7 @@
                 <input type="checkbox" id="cfg-auto-todos" />
                 <span>Definir importação automática em todos os produtos</span>
               </label>
-              <p class="hint">A lista traz o produto que já está na parametrização do fornecedor, na tabela de estoque do fornecedor e na conversão. Os campos de cada produto podem ser corrigidos aqui e passam a valer na próxima importação. A nota pendente só entra sozinha com o interruptor geral ligado, o XML completo e Importar em Sim em todos os produtos da nota. Produto novo ou só o resumo da SEFAZ não entra: a nota avisa em Consultar compras. Marcado em todos, os produtos desta lista e os que forem parametrizados depois nascem em Sim. Supervisor e revenda autorizam. O relógio não envia ciência da operação.</p>
+              <p class="hint">A lista traz o produto que já está na tabela de estoque do fornecedor. A conversão gravada é opcional: sem ela, vale o fator da unidade no Clipp. Os campos de cada produto podem ser corrigidos aqui e passam a valer na próxima importação. A nota pendente só entra sozinha com o interruptor geral ligado, o XML completo e Importar em Sim em todos os produtos da nota. Produto novo ou só o resumo da SEFAZ não entra: a nota avisa em Consultar compras. Marcado em todos, os produtos desta lista e os que forem parametrizados depois nascem em Sim. Supervisor e revenda autorizam. O relógio não envia ciência da operação.</p>
               <button type="button" class="btn primary" id="cfg-auto-geral-salvar">Salvar</button>
               <div class="auto-prod-busca">
                 <label>Produto
@@ -1731,11 +1738,11 @@
   <script src="hora.js?v=1"></script>
   <script src="campos.js?v=2"></script>
   <script src="vendor/zxing-browser.min.js?v=240"></script>
-  <script src="importacao-nfe.js?v=263"></script>
+  <script src="importacao-nfe.js?v=264"></script>
   <script src="compras.js?v=243"></script>
   <script src="importacao-auto.js?v=8"></script>
-  <script src="condicionais.js?v=260"></script>
-  <script src="clientes.js?v=10"></script>
+  <script src="condicionais.js?v=261"></script>
+  <script src="clientes.js?v=11"></script>
   <script src="contador.js?v=242"></script>
   <script src="exportar-tabela.js?v=6"></script>
   <script src="classificacao-ncm.js?v=11"></script>
@@ -1743,7 +1750,7 @@
   <script src="dashboard.js?v=271"></script>
   <script src="gondola.js?v=4"></script>
   <script src="central-ofertas.js?v=21"></script>
-  <script src="os.js?v=19"></script>
-  <script src="app.js?v=303"></script>
+  <script src="os.js?v=20"></script>
+  <script src="app.js?v=304"></script>
 </body>
 </html>

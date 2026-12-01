@@ -69,7 +69,7 @@ function definir(idFornec, idIdent, patch = {}) {
 function sqlBase(t) {
   return `
     FROM TB_ESTOQUE_FORNECEDOR F
-    JOIN TB_MT_CONVERSAO C
+    LEFT JOIN TB_MT_CONVERSAO C
       ON C.ID_IDENTIFICADOR = F.ID_IDENTIFICADOR
      AND C.ID_FORNEC = F.ID_FORNEC
     JOIN ${t.identificador} I ON I.ID_IDENTIFICADOR = F.ID_IDENTIFICADOR
@@ -375,18 +375,16 @@ async function parametrizado(idFornec, idIdent) {
   const forn = Number(idFornec);
   const id = Number(idIdent);
   if (!forn || !id) return false;
-  const achou = await withDb(async (db) => comConversao(db, async () => {
+  const achou = await withDb(async (db) => {
+    if (!hasTable('TB_ESTOQUE_FORNECEDOR')) return false;
     const rows = await query(db, `
       SELECT FIRST 1 F.ID_IDENTIFICADOR
       FROM TB_ESTOQUE_FORNECEDOR F
-      JOIN TB_MT_CONVERSAO C
-        ON C.ID_IDENTIFICADOR = F.ID_IDENTIFICADOR
-       AND C.ID_FORNEC = F.ID_FORNEC
       WHERE F.ID_FORNEC = ?
         AND F.ID_IDENTIFICADOR = ?
         AND TRIM(COALESCE(F.STATUS, 'A')) = 'A'`, [forn, id]);
     return !!rows[0];
-  }));
+  });
   return achou === true;
 }
 

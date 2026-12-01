@@ -1783,6 +1783,7 @@ const ImportacaoNfe = (() => {
         const estoqueTxt = vinculado
           ? `${esc(sys.descricao || xml.xProd || '')}${sys.criar_novo ? ' <span class="hint">(será cadastrado)</span>' : ''}`
           : '<span class="imp-sem-prod">— escolher produto —</span>';
+        const qtdLbl = htmlQtdItem(sys, xml);
         const atual = Number(state.itemIndex) === Number(idx) && state.view === 'item';
         return `
           <button type="button" class="imp-item-row is-${stCls}${atual ? ' is-current' : ''}" data-idx="${idx}">
@@ -1791,7 +1792,7 @@ const ImportacaoNfe = (() => {
               <strong>${esc(xml.xProd || '—')}</strong>
               <span class="mono hint">${xml.cProd ? `cód. forn. ${esc(xml.cProd)}` : ''}</span>
             </span>
-            <span class="imp-item-estoque">${estoqueTxt}</span>
+            <span class="imp-item-estoque">${estoqueTxt}${qtdLbl}</span>
             <span class="num imp-item-qnota">${notaTxt}</span>
             <span class="num imp-item-qentra">${vinculado ? htmlEntraEstoque(sys, xml) : '—'}</span>
             <span class="num imp-item-val">${money(xml.vProd || xml.vUnCom)}</span>
@@ -2893,15 +2894,19 @@ const ImportacaoNfe = (() => {
 
   function htmlQtdItem(sys, xml) {
     const qtdNota = qtdDaNota(sys, xml);
-    const nota = qtdNota > 0 ? `${num(qtdNota)} ${esc(uniDaNota(sys, xml))}`.trim() : '—';
+    const uniNota = uniDaNota(sys, xml);
+    const nota = qtdNota > 0 ? `${num(qtdNota)} ${esc(uniNota)}`.trim() : '—';
     const vinculado = !!(sys.id_identificador || sys.criar_novo);
-    if (!vinculado) return `<span class="hint">Sem vínculo · Nota ${nota}</span>`;
+    const uniCad = String(sys.uni_medida_saida || sys.uni_medida_cadastro || sys.uni_medida || '').trim();
+    if (!vinculado) {
+      return `<span class="imp-item-qtds"><span class="hint">Sem vínculo · nota ${nota}</span></span>`;
+    }
     const frase = htmlEntraEstoque(sys, xml);
     const entra = frase === 'Não entra'
       ? 'Não entra no estoque'
       : `Entra no estoque ${frase}`;
-    const id = esc(String(sys.id_identificador || 'novo'));
-    return `<span class="imp-item-qtds"><span class="entra">${entra}</span><span class="hint">Nota ${nota}</span><span class="hint">${id}</span></span>`;
+    const cadastro = uniCad ? ` · cadastro ${esc(uniCad)}` : ' · sem unidade parametrizada';
+    return `<span class="imp-item-qtds"><span class="entra">${entra}</span><span class="hint">Nota ${nota}${cadastro}</span></span>`;
   }
 
   /** "Vender por pacote": quantidade de pacotes digitada (0 quando o item não usa). */

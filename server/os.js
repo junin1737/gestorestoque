@@ -854,42 +854,64 @@ async function clienteResumo(idCliente) {
   });
 }
 
+async function tabelaApelido(db) {
+  try {
+    await require('./clientes').ensureApelido(db);
+    return true;
+  } catch (e) {
+    console.warn('Apelido:', e.message);
+    return false;
+  }
+}
+
 async function buscarClientes(q) {
   const termo = txt(q, 60);
   if (!termo) return { clientes: [] };
   return comBase(async (db) => {
     const digitos = soDigitos(termo);
+    const temApelido = await tabelaApelido(db);
+    const joinAp = temApelido ? 'LEFT JOIN GESTOR_CLI_APELIDO AP ON AP.ID_CLIENTE = C.ID_CLIENTE' : '';
+    const colAp = temApelido ? ', AP.APELIDO' : '';
     let rows;
     if (/^\d+$/.test(termo) && termo.length <= 9) {
       rows = await query(db, `
-        SELECT FIRST 12 C.ID_CLIENTE, C.NOME, C.DDD_CELUL, C.FONE_CELUL, C.DDD_RESID, C.FONE_RESID, C.DDD_COMER, C.FONE_COMER, PF.CPF, PJ.CNPJ
+        SELECT FIRST 12 C.ID_CLIENTE, C.NOME, C.DDD_CELUL, C.FONE_CELUL, C.DDD_RESID, C.FONE_RESID, C.DDD_COMER, C.FONE_COMER, PF.CPF, PJ.CNPJ${colAp}
         FROM TB_CLIENTE C
         LEFT JOIN TB_CLI_PF PF ON PF.ID_CLIENTE = C.ID_CLIENTE
         LEFT JOIN TB_CLI_PJ PJ ON PJ.ID_CLIENTE = C.ID_CLIENTE
+        ${joinAp}
         WHERE C.ID_CLIENTE = ? OR UPPER(C.NOME) CONTAINING UPPER(?)
-        ORDER BY CASE WHEN C.ID_CLIENTE = ? THEN 0 ELSE 1 END, C.NOME`, [Number(termo), termo, Number(termo)]);
+          ${temApelido ? `OR UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?)` : ''}
+        ORDER BY CASE WHEN C.ID_CLIENTE = ? THEN 0 ELSE 1 END, C.NOME`,
+      temApelido ? [Number(termo), termo, termo, Number(termo)] : [Number(termo), termo, Number(termo)]);
     } else if (digitos.length === 11 || digitos.length === 14) {
       rows = await query(db, `
-        SELECT FIRST 12 C.ID_CLIENTE, C.NOME, C.DDD_CELUL, C.FONE_CELUL, C.DDD_RESID, C.FONE_RESID, C.DDD_COMER, C.FONE_COMER, PF.CPF, PJ.CNPJ
+        SELECT FIRST 12 C.ID_CLIENTE, C.NOME, C.DDD_CELUL, C.FONE_CELUL, C.DDD_RESID, C.FONE_RESID, C.DDD_COMER, C.FONE_COMER, PF.CPF, PJ.CNPJ${colAp}
         FROM TB_CLIENTE C
         LEFT JOIN TB_CLI_PF PF ON PF.ID_CLIENTE = C.ID_CLIENTE
         LEFT JOIN TB_CLI_PJ PJ ON PJ.ID_CLIENTE = C.ID_CLIENTE
+        ${joinAp}
         WHERE PF.CPF CONTAINING ? OR PJ.CNPJ CONTAINING ? OR PF.CPF = ? OR PJ.CNPJ = ?
-        ORDER BY C.NOME`, [digitos, digitos, fmtDoc(digitos), fmtDoc(digitos)]);
+          ${temApelido ? `OR UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?)` : ''}
+        ORDER BY C.NOME`, temApelido
+        ? [digitos, digitos, fmtDoc(digitos), fmtDoc(digitos), termo]
+        : [digitos, digitos, fmtDoc(digitos), fmtDoc(digitos)]);
     } else {
       const partes = termo.split(/\s+/).filter(Boolean);
       rows = await query(db, `
-        SELECT FIRST 12 C.ID_CLIENTE, C.NOME, C.DDD_CELUL, C.FONE_CELUL, C.DDD_RESID, C.FONE_RESID, C.DDD_COMER, C.FONE_COMER, PF.CPF, PJ.CNPJ
+        SELECT FIRST 12 C.ID_CLIENTE, C.NOME, C.DDD_CELUL, C.FONE_CELUL, C.DDD_RESID, C.FONE_RESID, C.DDD_COMER, C.FONE_COMER, PF.CPF, PJ.CNPJ${colAp}
         FROM TB_CLIENTE C
         LEFT JOIN TB_CLI_PF PF ON PF.ID_CLIENTE = C.ID_CLIENTE
         LEFT JOIN TB_CLI_PJ PJ ON PJ.ID_CLIENTE = C.ID_CLIENTE
-        WHERE ${partes.map(() => 'UPPER(C.NOME) CONTAINING UPPER(?)').join(' AND ')}
-        ORDER BY C.NOME`, partes);
+        ${joinAp}
+        WHERE ${partes.map(() => `(UPPER(C.NOME) CONTAINING UPPER(?)${temApelido ? ` OR UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?)` : ''})`).join(' AND ')}
+        ORDER BY C.NOME`, partes.flatMap((p) => (temApelido ? [p, p] : [p])));
     }
     return {
       clientes: rows.map((r) => ({
         id: num(r.ID_CLIENTE),
         nome: txt(r.NOME),
+        apelido: txt(r.APELIDO),
         documento: fmtDoc(txt(r.CNPJ) || txt(r.CPF)),
         telefone: fmtFone(foneCliente(r)),
       })),
@@ -1487,10 +1509,15 @@ async function listar(filtros = {}) {
     periodo('O.DT_EMISSAO', 'emissaoDe', 'emissaoAte');
     periodo('O.DT_PREVISAO', 'previsaoDe', 'previsaoAte');
     periodo('O.DT_ENTREGA', 'entregaDe', 'entregaAte');
+    const temApelido = await tabelaApelido(db);
+    const apelidoOs = temApelido
+      ? ` OR EXISTS (SELECT 1 FROM GESTOR_CLI_APELIDO AP WHERE AP.ID_CLIENTE = O.ID_CLIENTE AND UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?))`
+      : '';
     const cli = txt(filtros.cliente, 60);
     if (cli) {
-      if (/^\d+$/.test(cli)) where.push('(O.ID_CLIENTE = ? OR UPPER(O.CLI_NOME) CONTAINING UPPER(?))'), params.push(Number(cli), cli);
-      else where.push('UPPER(O.CLI_NOME) CONTAINING UPPER(?)'), params.push(cli);
+      if (/^\d+$/.test(cli)) where.push(`(O.ID_CLIENTE = ? OR UPPER(O.CLI_NOME) CONTAINING UPPER(?)${apelidoOs})`), params.push(Number(cli), cli);
+      else where.push(`(UPPER(O.CLI_NOME) CONTAINING UPPER(?)${apelidoOs})`), params.push(cli);
+      if (temApelido) params.push(cli);
     }
     for (const [campo, col] of [['quemTrouxe', 'O.QUEM_TROUXE'], ['equipamento', 'O.EQUIPAMENTO'], ['defeito', 'O.DEFEITO']]) {
       const v = txt(filtros[campo], 100);
@@ -1501,8 +1528,9 @@ async function listar(filtros = {}) {
       for (const p of busca.split(/\s+/).filter(Boolean)) {
         const numero = /^\d+$/.test(p) ? Number(p) : -1;
         where.push(`(O.ID_OS = ? OR UPPER(COALESCE(O.CLI_NOME, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.EQUIPAMENTO, '')) CONTAINING UPPER(?)
-          OR UPPER(COALESCE(O.DEFEITO, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.QUEM_TROUXE, '')) CONTAINING UPPER(?))`);
+          OR UPPER(COALESCE(O.DEFEITO, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.QUEM_TROUXE, '')) CONTAINING UPPER(?)${apelidoOs})`);
         params.push(numero, p, p, p, p);
+        if (temApelido) params.push(p);
       }
     }
     // Finalizadas antigas não lotam o quadro: sem filtro de data, mostra as dos últimos 30 dias.

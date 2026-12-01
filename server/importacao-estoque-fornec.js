@@ -53,7 +53,7 @@ async function buscarEstoqueFornecedor({ idFornec, idIdentificador, codFornecedo
       where += ` AND ID_IDENTIFICADOR = ?`;
       params.push(Number(idIdentificador));
     } else if (codFornecedor) {
-      where += ` AND COD_NO_FORNECEDOR = ?`;
+      where += ` AND TRIM(COD_NO_FORNECEDOR) = ?`;
       params.push(String(codFornecedor).trim());
     } else {
       return null;

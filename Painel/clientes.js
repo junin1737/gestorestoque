@@ -868,6 +868,7 @@ const Clientes = (() => {
       deps.showMsg?.('Cliente sem celular cadastrado.');
       return;
     }
+    if (window.confirmarAvisoWhatsapp && !(await window.confirmarAvisoWhatsapp())) return;
     if (btn) btn.disabled = true;
     const res = await api('/whatsapp/enviar', { method: 'POST', body: { numero: it.telefone, texto: it.mensagem } });
     if (btn) btn.disabled = false;

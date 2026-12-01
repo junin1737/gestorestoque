@@ -108,7 +108,7 @@ async function buscarVinculoFornecedor(db, idFornec, cProd) {
     SELECT FIRST 1 ID_IDENTIFICADOR
     FROM TB_ESTOQUE_FORNECEDOR
     WHERE ID_FORNEC = ?
-      AND COD_NO_FORNECEDOR = ?
+      AND TRIM(COD_NO_FORNECEDOR) = ?
       AND TRIM(COALESCE(STATUS,'A')) = 'A'
     ORDER BY ID_EST_FORNEC DESC`, [Number(idFornec), String(cProd).trim()]);
   return rows[0] ? Number(rows[0].ID_IDENTIFICADOR) : null;
@@ -237,20 +237,27 @@ async function aplicarSugestoesVinculo(sessao) {
           pacote: gest.pacote,
         } : null,
       });
-      const { fatorSalvoDoProduto } = require('./importacao-conversao-decisao');
+      const { fatorDaUnidadeDaNota, fatorSalvoDoProduto } = require('./importacao-conversao-decisao');
       const { listarConversoesProduto } = require('./importacao-conversao-gestor');
-      const salva = fatorSalvoDoProduto({
-        uniEstoque: p.it.sistema.uni_medida_saida || p.it.sistema.uni_medida || 'UN',
-        linhas: await listarConversoesProduto({
-          idIdentificador: p.idLigado,
-          idFornec: idFornecConv,
-        }),
+      const { fatorUnidade } = require('./importacao-estoque-fornec');
+      const uniEstoque = p.it.sistema.uni_medida_saida || p.it.sistema.uni_medida || 'UN';
+      const linhas = await listarConversoesProduto({
+        idIdentificador: p.idLigado,
+        idFornec: idFornecConv,
       });
-      if (salva) escolha = salva;
-      else {
+      const daNota = fatorDaUnidadeDaNota({
+        uCom: xmlItem.uCom,
+        uniEstoque,
+        fatorUnidade: await fatorUnidade(xmlItem.uCom),
+        linhas,
+      });
+      const salva = fatorSalvoDoProduto({ uniEstoque, linhas });
+      if (daNota) escolha = daNota;
+      else if (salva) escolha = salva;
+      else if (!escolha) {
         escolha = {
           origem: '',
-          uni: p.it.sistema.uni_medida_saida || p.it.sistema.uni_medida || 'UN',
+          uni: uniEstoque,
           conversor: 1,
           pacote: false,
         };

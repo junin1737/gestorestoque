@@ -46,6 +46,8 @@ html[data-theme="escuro"] {
   --accent: #4d8dff;
   --accent-hover: #6ba0ff;
   --border: #2a3b55;
+  --ok-bg: #143024;
+  --danger-bg: #3a1c1c;
   --sidebar: #0b1220;
   --sidebar-text: #e8eef8;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);

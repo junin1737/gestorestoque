@@ -125,6 +125,12 @@ function showConfirm(message, { okLabel = 'Confirmar', cancelLabel = 'Cancelar' 
   });
 }
 
+async function confirmarAvisoWhatsapp() {
+  if (state.config?.whatsappAviso === 'auto') return true;
+  return showConfirm('Deseja notificar o cliente pelo WhatsApp?', { okLabel: 'Enviar', cancelLabel: 'Agora não' });
+}
+window.confirmarAvisoWhatsapp = confirmarAvisoWhatsapp;
+
 function pedirAutorizacao() {
   return new Promise((resolve) => {
     const dlg = $('#dlg-autorizar');
@@ -1099,6 +1105,8 @@ async function bootstrap() {
   pintarConexaoInstagram();
   const msgAniv = $('#cfg-aniv-msg');
   if (msgAniv) msgAniv.value = state.config.mensagemAniversario || 'Olá {apelido}, feliz aniversário! A loja deseja um dia especial.';
+  const avisoWa = $('#cfg-wpp-aviso');
+  if (avisoWa) avisoWa.value = state.config.whatsappAviso === 'auto' ? 'auto' : 'perguntar';
 
   const lic = await api('/licenca');
   guardarVinculos(lic.ok ? lic.licenca : null);
@@ -1691,6 +1699,16 @@ $('#btn-menu-mobile')?.addEventListener('click', () => {
   setSidebarOpen(!document.body.classList.contains('sidebar-open'));
 });
 $('#sidebar-backdrop')?.addEventListener('click', () => setSidebarOpen(false));
+
+$('#cfg-wpp-aviso')?.addEventListener('change', async (e) => {
+  const whatsappAviso = e.target.value === 'auto' ? 'auto' : 'perguntar';
+  const res = await api('/preferencias/whatsapp-aviso', { method: 'POST', body: { whatsappAviso } });
+  if (!res.ok) {
+    e.target.value = state.config.whatsappAviso === 'auto' ? 'auto' : 'perguntar';
+    return;
+  }
+  state.config.whatsappAviso = whatsappAviso;
+});
 
 $('#cfg-somente-estoque')?.addEventListener('change', async (e) => {
   const somenteComEstoque = e.target.checked ? 1 : 0;

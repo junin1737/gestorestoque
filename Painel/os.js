@@ -1352,7 +1352,7 @@ const Servicos = (() => {
     let itens = [];
     let sel = -1;
     const pintar = () => {
-      lista.innerHTML = itens.map((c, i) => `<button type="button" data-cli="${c.id}" class="${i === sel ? 'sel' : ''}">${esc(c.nome)}<small>${[`Cód. ${c.id}`, c.documento, c.telefone].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')
+      lista.innerHTML = itens.map((c, i) => `<button type="button" data-cli="${c.id}" class="${i === sel ? 'sel' : ''}">${esc(c.nome)}<small>${[`Cód. ${c.id}`, c.apelido ? `Apelido ${c.apelido}` : '', c.documento, c.telefone].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')
         || '<div class="os-legenda" style="padding:8px 10px">Nenhum cliente encontrado. Use Cadastrar cliente.</div>';
       lista.hidden = false;
     };
@@ -1844,6 +1844,7 @@ const Servicos = (() => {
   }
 
   async function janelaWhats(id, modelo) {
+    if (window.confirmarAvisoWhatsapp && !(await window.confirmarAvisoWhatsapp())) return;
     const det = await api(`/os/${id}/whatsapp?modelo=${encodeURIComponent(modelo)}`);
     if (!det.ok) { msg(det.error || 'Não foi possível montar a mensagem.'); return; }
     const rotuloWa = modelo === 'fechamento' ? 'fechamento' : (modelo === 'autorizacao' ? 'autorização pendente' : 'abertura');

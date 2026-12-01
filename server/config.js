@@ -389,6 +389,10 @@ function lerMensagemAniversario(cfg) {
   return (texto || MENSAGEM_ANIVERSARIO_PADRAO).slice(0, 500);
 }
 
+function lerWhatsappAviso(cfg) {
+  return cfg?.whatsapp_aviso === 'auto' ? 'auto' : 'perguntar';
+}
+
 function usaManageDoPedido(current, body) {
   if (!body || body.usa_manage === undefined) return lerUsaManage(current);
   return body.usa_manage === true || Number(body.usa_manage) === 1 ? 1 : 0;
@@ -418,6 +422,7 @@ module.exports = {
   lerProdutosSimilares,
   lerConsiderarQtdOfertas,
   lerMensagemAniversario,
+  lerWhatsappAviso,
   MENSAGEM_ANIVERSARIO_PADRAO,
   usaManageDoPedido,
   CHAVES_DASHBOARD,

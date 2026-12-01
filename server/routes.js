@@ -18,6 +18,7 @@ const {
   lerProdutosSimilares,
   lerConsiderarQtdOfertas,
   lerMensagemAniversario,
+  lerWhatsappAviso,
   usaManageDoPedido,
   CHAVES_DASHBOARD,
   comDashboards,
@@ -270,6 +271,7 @@ router.get('/config', (req, res) => {
       produtosSimilares: lerProdutosSimilares(cfg),
       considerarQtdOfertas: lerConsiderarQtdOfertas(cfg),
       mensagemAniversario: lerMensagemAniversario(cfg),
+      whatsappAviso: lerWhatsappAviso(cfg),
       instagram: instagramDaLicenca(),
     },
     modulos: MODULOS,
@@ -282,6 +284,13 @@ router.post('/preferencias/aniversario', (req, res) => {
   const mensagem = String(req.body?.mensagem || '').trim().slice(0, 500);
   saveAppConfig({ ...current, mensagem_aniversario: mensagem });
   res.json({ ok: true, mensagemAniversario: lerMensagemAniversario({ mensagem_aniversario: mensagem }) });
+});
+
+router.post('/preferencias/whatsapp-aviso', (req, res) => {
+  const current = loadAppConfig();
+  const whatsappAviso = req.body?.whatsappAviso === 'auto' ? 'auto' : 'perguntar';
+  saveAppConfig({ ...current, whatsapp_aviso: whatsappAviso });
+  res.json({ ok: true, whatsappAviso });
 });
 
 router.post('/preferencias/somente-estoque', (req, res) => {

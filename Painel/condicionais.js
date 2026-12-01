@@ -123,6 +123,7 @@ const Condicionais = (() => {
   }
 
   async function enviarWhatsapp(id, telefone) {
+    if (window.confirmarAvisoWhatsapp && !(await window.confirmarAvisoWhatsapp())) return;
     const res = await api(`/condicionais/${encodeURIComponent(id)}`);
     if (!res.ok) {
       alert(res.error || 'Não foi possível montar a mensagem.');
@@ -963,7 +964,7 @@ const Condicionais = (() => {
       mostrarLista(box, itens.map((c) => `
         <button type="button" class="cond-combo-opt" data-cli="${c.id_cliente}" data-nome="${esc(c.nome)}">
           <strong>${esc(c.nome)}</strong>
-          <span>${esc([c.telefone ? c.telefone : '', `cód. ${c.id_cliente}`].filter(Boolean).join(' · '))}</span>
+          <span>${esc([c.apelido ? `Apelido ${c.apelido}` : '', c.telefone ? c.telefone : '', `cód. ${c.id_cliente}`].filter(Boolean).join(' · '))}</span>
         </button>`).join(''));
       box.querySelectorAll('[data-cli]').forEach((btn) => {
         btn.addEventListener('click', () => {

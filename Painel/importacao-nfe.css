@@ -2405,6 +2405,24 @@ html[data-theme="escuro"] #dlg-reajuste .reaj-novo {
   --in-roxo-bg: #f1ecfd;
   --in-verde-forte: #157347;
 }
+html[data-theme="escuro"] #page-importacao .imp-item-row.is-erro {
+  background: color-mix(in srgb, #5a2424 55%, var(--bg-elev));
+  color: var(--text);
+}
+html[data-theme="escuro"] #page-importacao .imp-match.warn,
+html[data-theme="escuro"] #page-importacao .imp-cmp-chip.diff,
+html[data-theme="escuro"] #page-importacao .chip.warn,
+html[data-theme="escuro"] #page-importacao .imp-status.warn {
+  background: #3a2e14;
+  color: #f3d7a1;
+  border-color: #7a5a1c;
+}
+html[data-theme="escuro"] #page-importacao .imp-cmp-chip.ok,
+html[data-theme="escuro"] #page-importacao .imp-status.ok,
+html[data-theme="escuro"] #page-importacao .imp-status.conferido {
+  background: #143024;
+  color: #b7ebc9;
+}
 html[data-theme="escuro"] #page-importacao {
   --in-vermelho: #ff8a80;
   --in-laranja: #ffb27a;
@@ -2645,10 +2663,10 @@ html[data-theme="escuro"] #page-importacao {
   #page-importacao.imp-layout-item .imp-item-num { grid-area: num; align-self: center; }
   #page-importacao.imp-layout-item .imp-item-main { grid-area: main; }
   #page-importacao.imp-layout-item .imp-item-main .mono { display: none; }
-  #page-importacao.imp-layout-item .imp-item-estoque { grid-area: est; font-size: 0.8rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #page-importacao.imp-layout-item .imp-item-estoque { grid-area: est; font-size: 0.8rem; color: var(--muted); white-space: normal; overflow: visible; }
   #page-importacao.imp-layout-item .imp-item-mini { grid-area: mini; display: block; font-size: 0.75rem; }
   #page-importacao.imp-layout-item .imp-item-sit { grid-area: sit; align-self: center; }
-  #page-importacao.imp-layout-item .imp-item-sit .imp-tag.ok { display: none; }
+  #page-importacao.imp-layout-item .imp-itens-filter #imp-btn-conferir-todos { margin-left: auto; }
   #page-importacao.imp-layout-item .imp-item-qnota,
   #page-importacao.imp-layout-item .imp-item-qentra,
   #page-importacao.imp-layout-item .imp-item-val { display: none; }
