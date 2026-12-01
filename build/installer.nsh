@@ -20,14 +20,11 @@
 
 ; Firewall da porta e do programa. Sem a regra do programa, o Windows pergunta de novo
 ; a cada atualização e o "Permitir" de um usuário comum não fica gravado.
-; A pasta em ProgramData guarda o segredo da instalação para todos os usuários.
 !macro customInstall
   ExecWait 'netsh advfirewall firewall delete rule name="Gestor Estoque Online"'
   ExecWait 'netsh advfirewall firewall delete rule name="Gestor Estoque Online programa"'
   ExecWait 'netsh advfirewall firewall add rule name="Gestor Estoque Online programa" dir=in action=allow program="$INSTDIR\${PRODUCT_FILENAME}.exe" enable=yes profile=any'
   ExecWait 'netsh advfirewall firewall add rule name="Gestor Estoque Online" dir=in action=allow protocol=TCP localport=5078 profile=any'
-  CreateDirectory "$PROGRAMDATA\GestorEstoqueOnline"
-  ExecWait 'icacls "$PROGRAMDATA\GestorEstoqueOnline" /grant *S-1-5-32-545:(OI)(CI)M'
 !macroend
 
 !macro customUnInstall
