@@ -12,11 +12,11 @@
   <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="stylesheet" href="styles.css?v=311" />
+  <link rel="stylesheet" href="styles.css?v=312" />
   <link rel="stylesheet" href="dashboard.css?v=3" />
   <link rel="stylesheet" href="os.css?v=9" />
   <link rel="stylesheet" href="clientes.css?v=2" />
-  <link rel="stylesheet" href="estoque.css?v=6" />
+  <link rel="stylesheet" href="estoque.css?v=7" />
   <link rel="stylesheet" href="importacao-nfe.css?v=258" />
 </head>
 <body>
@@ -1016,48 +1016,50 @@
                 <strong>Nenhum condicional aberto</strong>
                 <p>Escolha um à esquerda ou clique em Novo para lançar.</p>
               </div>
-              <div id="cond-novo" class="cond-form" hidden>
-                <div class="cond-form-head">
-                  <h3 id="cond-form-titulo">Novo condicional</h3>
-                  <button type="button" class="btn small" id="cond-cancelar">Fechar</button>
-                </div>
-                <div class="cond-form-grid">
-                  <label class="full cond-combo" data-cond-combo>Cliente
-                    <input id="cond-cliente" type="search" placeholder="Digite o nome do cliente" autocomplete="off" enterkeyhint="search" />
-                    <div id="cond-cliente-lista" class="cond-combo-list" hidden></div>
-                  </label>
-                  <p class="hint full" id="cond-cliente-escolhido">Nenhum cliente selecionado.</p>
-                  <label class="w-sel">Vendedor
-                    <select id="cond-vendedor"></select>
-                  </label>
-                  <label class="w-data">Validade
-                    <input id="cond-validade" type="date" />
-                  </label>
-                  <label class="w-sel">Situação
-                    <select id="cond-lanc-status"></select>
-                  </label>
-                  <label class="w-sel">Forma de pagamento
-                    <select id="cond-pagamento"></select>
-                  </label>
-                  <label class="full">Observação
-                    <input id="cond-obs" maxlength="300" placeholder="Opcional" />
-                  </label>
-                  <label class="w-money">Frete
-                    <input id="cond-frete" inputmode="decimal" placeholder="0,00" />
-                  </label>
-                  <label class="w-money">Desconto
-                    <input id="cond-desc-ped" inputmode="decimal" placeholder="0,00" />
-                    <span class="cond-parte" id="cond-desc-partes"></span>
-                  </label>
-                  <label class="w-money">Acréscimo
-                    <input id="cond-acres-ped" inputmode="decimal" placeholder="0,00" />
-                    <span class="cond-parte" id="cond-acres-partes"></span>
-                  </label>
-                  <div class="full cond-grade-head">
-                    <h3>Itens</h3>
-                    <button type="button" class="btn primary" id="cond-abrir-item">Incluir</button>
+              <div id="cond-novo" class="cond-form cond-form-v2" hidden>
+                <div class="cond-card">
+                  <div class="cond-form-head">
+                    <div class="cond-form-tit">
+                      <h3 id="cond-form-titulo">Novo condicional</h3>
+                      <p class="hint" id="cond-form-sub">O número sai ao salvar. Produto fica reservado; serviço não reserva estoque.</p>
+                    </div>
+                    <div class="cond-form-acoes">
+                      <button type="button" class="btn" id="cond-cancelar">Cancelar</button>
+                      <button type="button" class="btn primary" id="cond-salvar">Salvar condicional</button>
+                    </div>
                   </div>
-                  <div class="full cond-grade-wrap">
+                  <div class="cond-linha cond-linha-1">
+                    <label class="cond-combo cond-campo-cliente" data-cond-combo><span>Cliente</span>
+                      <input id="cond-cliente" type="search" placeholder="Nome, CPF ou telefone" autocomplete="off" enterkeyhint="search" />
+                      <div id="cond-cliente-lista" class="cond-combo-list" hidden></div>
+                      <small class="hint" id="cond-cliente-escolhido">Nenhum cliente selecionado.</small>
+                    </label>
+                    <label><span>Vendedor</span>
+                      <select id="cond-vendedor"></select>
+                    </label>
+                    <label><span>Validade</span>
+                      <input id="cond-validade" type="date" />
+                    </label>
+                    <label><span>Situação</span>
+                      <select id="cond-lanc-status"></select>
+                    </label>
+                  </div>
+                  <div class="cond-linha cond-linha-2">
+                    <label><span>Forma de pagamento</span>
+                      <select id="cond-pagamento"></select>
+                    </label>
+                    <label><span>Observação do cliente</span>
+                      <textarea id="cond-obs" rows="2" maxlength="4000" placeholder="Opcional"></textarea>
+                    </label>
+                  </div>
+                  <div id="cond-os-dados" class="cond-os-dados" hidden></div>
+                </div>
+                <div class="cond-card cond-card-itens">
+                  <div class="cond-grade-head">
+                    <h3>Itens</h3>
+                    <button type="button" class="btn primary" id="cond-abrir-item">+ Incluir produto ou serviço</button>
+                  </div>
+                  <div class="cond-grade-wrap">
                     <table class="cond-grade">
                       <thead>
                         <tr>
@@ -1085,10 +1087,20 @@
                       </tfoot>
                     </table>
                   </div>
-                  <div class="banco-actions full">
-                    <button type="button" class="btn primary" id="cond-salvar">Lançar condicional</button>
+                  <div class="cond-rodape">
+                    <label><span>Frete</span>
+                      <input id="cond-frete" inputmode="decimal" placeholder="0,00" />
+                    </label>
+                    <label><span>Desconto geral</span>
+                      <input id="cond-desc-ped" inputmode="decimal" placeholder="0,00" />
+                      <small class="cond-parte" id="cond-desc-partes"></small>
+                    </label>
+                    <label><span>Acréscimo geral</span>
+                      <input id="cond-acres-ped" inputmode="decimal" placeholder="0,00" />
+                      <small class="cond-parte" id="cond-acres-partes"></small>
+                    </label>
                   </div>
-                  <p class="hint full" id="cond-form-msg"></p>
+                  <p class="hint" id="cond-form-msg"></p>
                 </div>
               </div>
               <div id="cond-detalhe" class="cond-form" hidden></div>
@@ -1717,21 +1729,21 @@
   </div>
   <div id="gond-impressao" aria-hidden="true"></div>
   <script src="hora.js?v=1"></script>
-  <script src="campos.js?v=1"></script>
+  <script src="campos.js?v=2"></script>
   <script src="vendor/zxing-browser.min.js?v=240"></script>
   <script src="importacao-nfe.js?v=263"></script>
   <script src="compras.js?v=243"></script>
   <script src="importacao-auto.js?v=8"></script>
-  <script src="condicionais.js?v=256"></script>
+  <script src="condicionais.js?v=257"></script>
   <script src="clientes.js?v=10"></script>
   <script src="contador.js?v=242"></script>
   <script src="exportar-tabela.js?v=6"></script>
   <script src="classificacao-ncm.js?v=11"></script>
-  <script src="relatorios.js?v=9"></script>
-  <script src="dashboard.js?v=270"></script>
+  <script src="relatorios.js?v=10"></script>
+  <script src="dashboard.js?v=271"></script>
   <script src="gondola.js?v=4"></script>
   <script src="central-ofertas.js?v=21"></script>
-  <script src="os.js?v=16"></script>
-  <script src="app.js?v=301"></script>
+  <script src="os.js?v=17"></script>
+  <script src="app.js?v=302"></script>
 </body>
 </html>

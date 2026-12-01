@@ -1206,6 +1206,74 @@ function lerAceitaServico() {
   return Number(loadAppConfig().aceita_servico_condicional) === 1;
 }
 
+/**
+ * "Sincronizar O.S + Condicional": a O.S e o pedido ligado aparecem nas duas telas, o condicional
+ * mostra defeito/solução/equipamento da O.S e o status anda junto (reprovado ⇄ cancelada).
+ * Desligado, continuam separados: o pedido da O.S não aparece no Condicional.
+ */
+function lerSincronizarOsCond() {
+  return Number(loadAppConfig().sincronizar_os_condicional) === 1;
+}
+
+function salvarSincronizarOsCond(valor) {
+  const on = valor === true || valor === 1 || valor === '1' || valor === 'S' || valor === 'true';
+  saveAppConfig({ ...loadAppConfig(), sincronizar_os_condicional: on ? 1 : 0 });
+  return lerSincronizarOsCond();
+}
+
+/** O.S ligada a cada pedido (para a lista e a ficha do condicional). */
+async function osDosPedidos(db, idsPedido) {
+  const ids = [...new Set((idsPedido || []).map(num).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const tem = await query(db, `SELECT 1 AS OK FROM RDB$RELATIONS WHERE TRIM(RDB$RELATION_NAME) = 'GESTOR_OS'`);
+  if (!tem.length) return new Map();
+  const rows = await query(db, `
+    SELECT O.ID_OS, O.ID_PEDIDO, O.ID_STATUS, O.CANCELADA, O.EQUIPAMENTO, O.DEFEITO, O.SOLUCAO, O.OBS, O.ID_TECNICO,
+           S.DESCRICAO AS STATUS_DESC, F.NOME AS TECNICO
+    FROM GESTOR_OS O
+    LEFT JOIN GESTOR_OS_STATUS S ON S.ID_STATUS = O.ID_STATUS
+    LEFT JOIN TB_FUNCIONARIO F ON F.ID_FUNCIONARIO = O.ID_TECNICO
+    WHERE O.ID_PEDIDO IN (${ids.map(() => '?').join(',')})`, ids);
+  const mapa = new Map();
+  for (const r of rows) {
+    mapa.set(num(r.ID_PEDIDO), {
+      id: num(r.ID_OS),
+      status: String(r.STATUS_DESC || '').trim(),
+      cancelada: String(r.CANCELADA || '').trim().toUpperCase() === 'S',
+      equipamento: String(r.EQUIPAMENTO || '').trim(),
+      defeito: String(r.DEFEITO || '').trim(),
+      solucao: String(r.SOLUCAO || '').trim(),
+      obs: String(r.OBS || '').trim(),
+      tecnico: String(r.TECNICO || '').trim(),
+    });
+  }
+  return mapa;
+}
+
+/** Condicional reprovado com a sincronização ligada: cancela a O.S ligada (sem reprovar de novo o pedido). */
+async function cancelarPeloCondicional(idPedido, usuario) {
+  if (!lerSincronizarOsCond() || !num(idPedido)) return null;
+  return comBase(async (db) => {
+    const ligadas = await query(db, `SELECT ID_OS FROM GESTOR_OS WHERE ID_PEDIDO = ? AND COALESCE(CANCELADA, 'N') <> 'S'`, [num(idPedido)]);
+    if (!ligadas.length) return null;
+    const statuses = await lerStatus(db);
+    const final = statuses.find((s) => s.final && s.ativo) || statuses.find((s) => semAcento(s.descricao) === semAcento('Concluído e Entregue'));
+    if (!final) return null;
+    for (const l of ligadas) {
+      const idOs = num(l.ID_OS);
+      const atual = await query(db, 'SELECT ID_STATUS FROM GESTOR_OS WHERE ID_OS = ?', [idOs]);
+      await withTransaction(db, async (tx) => {
+        const ordem = await query(tx, 'SELECT COALESCE(MAX(ORDEM), 0) + 1 AS O FROM GESTOR_OS WHERE ID_STATUS = ?', [final.id]);
+        await query(tx, `
+          UPDATE GESTOR_OS SET CANCELADA = 'S', ID_STATUS = ?, ORDEM = ?, DT_ALTERACAO = ${sqlTimestamp()}
+          WHERE ID_OS = ?`, [final.id, num(ordem[0]?.O) || 1, idOs]);
+        await historico(tx, idOs, usuario || 'Condicional', `O.S cancelada: condicional ${num(idPedido)} reprovado`, num(atual[0]?.ID_STATUS), final.id);
+      });
+    }
+    return ligadas.map((l) => num(l.ID_OS));
+  });
+}
+
 function salvarAceitaServico(valor) {
   const on = valor === true || valor === 1 || valor === '1' || valor === 'S' || valor === 'true';
   const atual = loadAppConfig();
@@ -2399,6 +2467,10 @@ async function conferirTriggersClipp() {
 }
 
 module.exports = {
+  lerSincronizarOsCond,
+  salvarSincronizarOsCond,
+  osDosPedidos,
+  cancelarPeloCondicional,
   ICONES,
   CORES,
   listar,

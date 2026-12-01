@@ -64,11 +64,15 @@ router.get('/os/config', rota(() => ({
   limites: os.lerLimites(),
   perfil: os.perfilServicos(),
   aceita_servico_condicional: os.lerAceitaServico(),
+  sincronizar_os_condicional: os.lerSincronizarOsCond(),
 })));
 router.post('/os/config', rota((req) => {
-  const out = { limites: os.lerLimites(), aceita_servico_condicional: os.lerAceitaServico() };
+  const out = { limites: os.lerLimites(), aceita_servico_condicional: os.lerAceitaServico(), sincronizar_os_condicional: os.lerSincronizarOsCond() };
   if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'aceita_servico_condicional')) {
     out.aceita_servico_condicional = os.salvarAceitaServico(req.body.aceita_servico_condicional);
+  }
+  if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'sincronizar_os_condicional')) {
+    out.sincronizar_os_condicional = os.salvarSincronizarOsCond(req.body.sincronizar_os_condicional);
   }
   if (req.body && (req.body.item != null || req.body.geral != null)) {
     if (!req.usuario?.supervisor) throw new Error('Só o supervisor altera os limites de desconto.');

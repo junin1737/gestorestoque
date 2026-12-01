@@ -3746,15 +3746,29 @@ router.post('/condicionais/:id', LANCAR_CONDICIONAL, async (req, res) => {
       acrescimo: req.body?.acrescimo,
       itens: req.body?.itens,
     });
+    await sincronizarReprovado(req.params.id, req.usuario?.nome);
     res.json({ ok: true, id: salvo.id });
   } catch (err) {
     res.json({ ok: false, error: err.message });
   }
 });
 
+/** Sincronizar O.S + Condicional: condicional que ficou "Reprovado" cancela a O.S ligada. */
+async function sincronizarReprovado(idPedido, usuario) {
+  try {
+    const doc = await condicionais.detalhe(idPedido);
+    if (doc.status_reprovado && String(doc.status) === String(doc.status_reprovado)) {
+      await require('./os').cancelarPeloCondicional(idPedido, usuario);
+    }
+  } catch (err) {
+    console.warn('Sincronizar O.S + Condicional:', err.message);
+  }
+}
+
 router.post('/condicionais/:id/status', LANCAR_CONDICIONAL, async (req, res) => {
   try {
     const atualizado = await condicionais.alterarStatus(req.params.id, req.body?.id_status, req.body?.id_parcela);
+    await sincronizarReprovado(req.params.id, req.usuario?.nome);
     res.json({ ok: true, ...atualizado });
   } catch (err) {
     res.json({ ok: false, error: err.message });
@@ -3763,7 +3777,9 @@ router.post('/condicionais/:id/status', LANCAR_CONDICIONAL, async (req, res) => 
 
 router.post('/condicionais/:id/reprovar', LANCAR_CONDICIONAL, async (req, res) => {
   try {
-    res.json({ ok: true, ...(await condicionais.reprovar(req.params.id)) });
+    const reprovado = await condicionais.reprovar(req.params.id);
+    await sincronizarReprovado(req.params.id, req.usuario?.nome);
+    res.json({ ok: true, ...reprovado });
   } catch (err) {
     res.json({ ok: false, error: err.message });
   }

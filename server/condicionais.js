@@ -229,6 +229,8 @@ function montarBuscaPedido(busca) {
  * O Condicional lista tudo menos esses pedidos (inclusive os abertos no Clipp).
  */
 async function filtroSemOs(db) {
+  // Sincronizado: o pedido da O.S também é condicional e aparece aqui, com a etiqueta da O.S.
+  if (Number(loadAppConfig().sincronizar_os_condicional) === 1) return '';
   const tem = await query(db, `
     SELECT 1 AS OK FROM RDB$RELATIONS WHERE TRIM(RDB$RELATION_NAME) = 'GESTOR_PEDIDO_ORIGEM'`);
   if (!tem.length) return '';
@@ -275,7 +277,12 @@ async function listar(statusFiltro, busca) {
       filtro,
       aviso: '',
       statuses: await listarStatus(db),
-      itens: rows.map((r) => ({ ...mapPedido(r), total: porId.get(num(r.ID_PEDIDO)) || 0 })),
+      itens: await (async () => {
+        const lista = rows.map((r) => ({ ...mapPedido(r), total: porId.get(num(r.ID_PEDIDO)) || 0 }));
+        if (Number(loadAppConfig().sincronizar_os_condicional) !== 1) return lista;
+        const ligadas = await require('./os').osDosPedidos(db, lista.map((d) => d.id));
+        return lista.map((d) => (ligadas.has(num(d.id)) ? { ...d, os: { id: ligadas.get(num(d.id)).id, status: ligadas.get(num(d.id)).status } } : d));
+      })(),
     };
   });
 }
@@ -331,6 +338,11 @@ async function detalhe(id) {
     const idReprovado = await statusReprovado(db);
     doc.importado = await pedidoImportado(db, codigo);
     doc.pode_reprovar = !doc.importado && !!idReprovado && String(idReprovado) !== doc.status;
+    doc.status_reprovado = idReprovado;
+    if (Number(loadAppConfig().sincronizar_os_condicional) === 1) {
+      const ligadas = await require('./os').osDosPedidos(db, [codigo]);
+      doc.os = ligadas.get(codigo) || null;
+    }
     return doc;
   });
 }
@@ -494,6 +506,21 @@ async function listarVendedores() {
       SELECT ID_FUNCIONARIO, NOME FROM TB_FUNCIONARIO ${where} ORDER BY NOME`);
     return rows.map((r) => ({ id_funcionario: num(r.ID_FUNCIONARIO), nome: String(r.NOME || '').trim() }));
   });
+}
+
+/** Serviço (ID_TIPOITEM 9) pela base: não tem saldo, não reserva e não passa pela conferência de estoque. */
+async function ehServicoNaBase(tx, t, idIdentificador) {
+  try {
+    if (!(await columnExists(tx, t.estoque, 'ID_TIPOITEM'))) return false;
+    const rows = await query(tx, `
+      SELECT FIRST 1 COALESCE(NULLIF(TRIM(LEADING '0' FROM TRIM(E.ID_TIPOITEM)), ''), '0') AS TIPO
+      FROM ${t.identificador} I
+      JOIN ${t.estoque} E ON E.ID_ESTOQUE = I.ID_ESTOQUE
+      WHERE I.ID_IDENTIFICADOR = ?`, [idIdentificador]);
+    return String(rows[0]?.TIPO || '').trim() === '9';
+  } catch {
+    return false;
+  }
 }
 
 function disponivelDe(row, temReserv) {
@@ -803,7 +830,7 @@ async function criar({ idCliente, idFuncionario, obs, itens, validade, idStatus,
           const valValidade = temValidade ? ', ?' : '';
           const paramsPedido = [
             num(idCliente), num(idFuncionario), id, pagamento.id_parcela, pagamento.id_fmapgto,
-            idStatusPedido, idModulo, String(obs || '').slice(0, 300) || null,
+            idStatusPedido, idModulo, String(obs || '').slice(0, 4000) || null,
           ];
           if (temValidade) paramsPedido.push(dtValidade);
           await query(tx, `
@@ -817,16 +844,24 @@ async function criar({ idCliente, idFuncionario, obs, itens, validade, idStatus,
           const estoqueVisto = new Set();
           const temFlagDesc = await columnExists(tx, 'TB_PED_VENDA_ITEM', 'EFETUOU_DESCONTO');
           for (const it of itensOk) {
-            const prod = await query(tx, `
+            const servico = await ehServicoNaBase(tx, t, it.id);
+            let prod = await query(tx, `
               SELECT FIRST 1 E.DESCRICAO, E.PRC_VENDA, E.PRC_CUSTO, P.COD_BARRA, P.QTD_ATUAL
                      ${temReserv ? ', P.QTD_RESERV' : ''}
               FROM ${t.produto} P
               JOIN ${t.identificador} I ON I.ID_IDENTIFICADOR = P.ID_IDENTIFICADOR
               JOIN ${t.estoque} E ON E.ID_ESTOQUE = I.ID_ESTOQUE
               WHERE P.ID_IDENTIFICADOR = ?`, [it.id]);
-            if (!prod.length) throw new Error(`Produto ${it.id} não encontrado.`);
+            if (!prod.length && servico) {
+              prod = await query(tx, `
+                SELECT FIRST 1 E.DESCRICAO, E.PRC_VENDA, E.PRC_CUSTO, CAST(NULL AS VARCHAR(20)) AS COD_BARRA
+                FROM ${t.identificador} I
+                JOIN ${t.estoque} E ON E.ID_ESTOQUE = I.ID_ESTOQUE
+                WHERE I.ID_IDENTIFICADOR = ?`, [it.id]);
+            }
+            if (!prod.length) throw new Error(`${servico ? 'Serviço' : 'Produto'} ${it.id} não encontrado.`);
             const nome = String(prod[0].DESCRICAO || it.id).trim();
-            if (!estoqueVisto.has(it.id)) {
+            if (!servico && !estoqueVisto.has(it.id)) {
               estoqueVisto.add(it.id);
               const disponivel = disponivelDe(prod[0], temReserv);
               const pedido = pedidoPorId.get(it.id) || it.qtd;
@@ -923,7 +958,7 @@ async function gravarPedidoOS({ idCliente, idVendedor, obs, validade, itens, fre
           const valValidade = temValidade ? ', ?' : '';
           const paramsPedido = [
             num(idCliente), num(idVendedor) || null, id, idParcela, idFmapgto,
-            idStatusPedido, idModulo, String(obs || '').slice(0, 300) || null,
+            idStatusPedido, idModulo, String(obs || '').slice(0, 4000) || null,
           ];
           if (temValidade) paramsPedido.push(dtValidade);
           await query(tx, `
@@ -1077,6 +1112,7 @@ async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, valid
         const pedidoPorId = new Map();
         for (const it of itensOk) pedidoPorId.set(it.id, (pedidoPorId.get(it.id) || 0) + it.qtd);
         for (const [idProd, qtdPed] of pedidoPorId) {
+          if (await ehServicoNaBase(tx, t, idProd)) continue;
           const prod = await query(tx, `
             SELECT FIRST 1 E.DESCRICAO, P.QTD_ATUAL ${temReserv ? ', P.QTD_RESERV' : ''}
             FROM ${t.produto} P
@@ -1163,7 +1199,7 @@ async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, valid
         ];
         const paramsCab = [
           num(idCliente), num(idFuncionario), pagamento.id_parcela, pagamento.id_fmapgto,
-          idStatusPedido, String(obs || '').slice(0, 300) || null,
+          idStatusPedido, String(obs || '').slice(0, 4000) || null,
         ];
         if (temValidade) {
           sets.push('DT_VALIDA = ?');

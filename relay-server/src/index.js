@@ -294,7 +294,10 @@ function entradaFavorito(request, apelido, reg) {
   });
   resp.headers.append('Set-Cookie', cookieLongo(COOKIE_TUNEL, reg.tunel));
   const cookies = cookiesDaRequisicao(request);
-  const nomes = [`gestor_aparelho_${apelido}`, `gestor_aparelho_${reg.tunel}`];
+  // O cookie do túnel atual vem primeiro: cada liberação (QR Code ou "Solicitar acesso") grava só ele.
+  // Antes o do endereço da loja vinha na frente, guardava a chave de uma liberação anterior e era
+  // copiado por cima da chave nova a cada abertura pelo favorito: o aparelho pedia liberação de novo.
+  const nomes = [`gestor_aparelho_${reg.tunel}`, `gestor_aparelho_${apelido}`];
   if (reg.anterior) nomes.push(`gestor_aparelho_${reg.anterior}`);
   let token = '';
   for (const nome of nomes) {

@@ -258,7 +258,9 @@ const Condicionais = (() => {
       </div>
       <div class="cond-ficha">
         <p class="cond-meta"><strong>${esc(doc.cliente || 'Sem cliente')}</strong> · ${esc(doc.data || '—')} ${esc(doc.horario || '')} · ${esc(doc.vendedor || 'sem vendedor')}</p>
-        <p class="hint">Validade ${esc(doc.validade || '—')}${doc.obs ? ` · ${esc(doc.obs)}` : ''}</p>
+        <p class="hint">Validade ${esc(doc.validade || '—')}</p>
+        ${doc.obs ? `<p class="cond-obs-ficha">${esc(doc.obs)}</p>` : ''}
+        ${htmlDadosOs(doc.os)}
         ${travado ? '<p class="hint">Condicional importado. Não pode ser editado nem cancelado.</p>' : `
         <div class="cond-detalhe-campos">
           <label class="cond-filtro">Situação
@@ -377,7 +379,7 @@ const Condicionais = (() => {
           <span class="cond-card-nome">${esc(it.cliente || 'Sem cliente')}</span>
           <span class="cond-pill ${classeStatus(it.status_label)}">${esc(it.status_label)}</span>
         </span>
-        <span class="hint">${esc(it.data)} ${esc(it.horario)} · ${money(it.total)}</span>
+        <span class="hint">${esc(it.data)} ${esc(it.horario)} · ${money(it.total)}${it.os ? ` <span class="cond-tag-os" title="${esc(it.os.status || '')}">O.S ${esc(it.os.id)}</span>` : ''}</span>
       </button>`).join('');
     ligarAcoes(lista);
   }
@@ -441,11 +443,41 @@ const Condicionais = (() => {
     return Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  /** Dados da O.S ligada (só com "Sincronizar O.S + Condicional" ligado). */
+  function htmlDadosOs(os, soCampos = false) {
+    if (!os) return '';
+    const campo = (rot, v) => (v ? `<div><b>${rot}</b>${esc(v)}</div>` : '');
+    const campos = [
+      campo('Equipamento', os.equipamento),
+      campo('Defeito apresentado', os.defeito),
+      campo('Solução', os.solucao),
+      campo('Técnico', os.tecnico),
+      campo('Observação da O.S', os.obs),
+    ].join('');
+    const titulo = `<div class="cond-os-titulo"><span class="cond-tag-os">O.S ${esc(os.id)}</span> ${esc(os.cancelada ? 'Cancelada' : (os.status || ''))}</div>`;
+    if (soCampos) return `${titulo}${campos}`;
+    return `<div class="cond-os-dados cond-os-ficha">${titulo}${campos || '<div>Sem defeito ou solução preenchidos na O.S.</div>'}</div>`;
+  }
+
+  /** A observação cresce com o texto (as do NEO trazem defeito e laudo), até um limite com rolagem. */
+  function ajustarAlturaObs() {
+    const el = $('#cond-obs');
+    if (!el || el.tagName !== 'TEXTAREA') return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, 42), 260)}px`;
+  }
+
   function tituloFormulario() {
     const h = $('#cond-form-titulo');
     const btn = $('#cond-salvar');
-    if (h) h.textContent = editandoId ? `Editar condicional ${editandoId}` : 'Novo condicional';
-    if (btn) btn.textContent = editandoId ? 'Salvar alterações' : 'Lançar condicional';
+    if (h) h.textContent = editandoId ? `Editando condicional ${editandoId}` : 'Novo condicional';
+    if (btn) btn.textContent = editandoId ? 'Salvar alterações' : 'Salvar condicional';
+    const sub = $('#cond-form-sub');
+    if (sub) {
+      sub.textContent = editandoId
+        ? 'Itens, valores e observação podem ser alterados. Produto fica reservado; serviço não reserva estoque.'
+        : 'O número sai ao salvar. Produto fica reservado; serviço não reserva estoque.';
+    }
   }
 
   function somaDescontoItens() {
@@ -493,6 +525,11 @@ const Condicionais = (() => {
     itensNovos = [];
     if ($('#cond-cliente')) $('#cond-cliente').value = '';
     if ($('#cond-obs')) $('#cond-obs').value = '';
+    ajustarAlturaObs();
+    if ($('#cond-os-dados')) {
+      $('#cond-os-dados').innerHTML = '';
+      $('#cond-os-dados').hidden = true;
+    }
     if ($('#cond-validade')) $('#cond-validade').value = '';
     if ($('#cond-pagamento')) $('#cond-pagamento').value = '';
     if ($('#cond-frete')) $('#cond-frete').value = '';
@@ -526,6 +563,12 @@ const Condicionais = (() => {
       $('#cond-pagamento').value = parcela && parcela !== 1 ? String(parcela) : '';
     }
     if ($('#cond-obs')) $('#cond-obs').value = doc.obs || '';
+    ajustarAlturaObs();
+    const boxOs = $('#cond-os-dados');
+    if (boxOs) {
+      boxOs.innerHTML = htmlDadosOs(doc.os, true);
+      boxOs.hidden = !doc.os;
+    }
     if ($('#cond-frete')) $('#cond-frete').value = Number(doc.frete) ? campoMoeda(doc.frete) : '';
     descontoExtra = Number(doc.desconto_geral || 0);
     acrescimoExtra = Number(doc.acrescimo_geral || 0);
@@ -533,6 +576,7 @@ const Condicionais = (() => {
       id_item: it.id,
       id_identificador: it.id_identificador,
       descricao: it.descricao,
+      servico: !!it.servico,
       qtd: it.qtd,
       prc_venda: it.prc_unit,
       desconto: it.desconto,
@@ -767,7 +811,8 @@ const Condicionais = (() => {
       if (msg) msg.textContent = 'Informe o valor unitário.';
       return;
     }
-    if (Number.isFinite(Number(item.qtd_disponivel))) {
+    // Serviço (ID_TIPOITEM 9) não tem saldo nem reserva: não passa pela conferência de estoque.
+    if (!item.servico && Number.isFinite(Number(item.qtd_disponivel))) {
       const livre = restante(item);
       if (!(livre > 0)) {
         if (msg) msg.textContent = `${item.descricao} está sem estoque. Não é possível lançar.`;
@@ -781,6 +826,7 @@ const Condicionais = (() => {
     itensNovos.push({
       id_identificador: Number(item.id_identificador),
       descricao: item.descricao,
+      servico: !!item.servico,
       qtd: tot.qtd,
       prc_venda: tot.unit,
       desconto: tot.desc,
@@ -812,7 +858,7 @@ const Condicionais = (() => {
     const pecas = itensNovos.reduce((s, it) => s + Number(it.qtd || 0), 0);
     box.innerHTML = itensNovos.map((it, i) => `
       <tr>
-        <td class="item">${esc(it.descricao)}</td>
+        <td class="item"><strong>${esc(it.descricao)}</strong>${it.servico ? ' <span class="cond-tag-serv">Serviço</span>' : ''}</td>
         <td class="num">${esc(it.qtd)}</td>
         <td class="num">${money(it.prc_venda)}</td>
         <td class="num">${money(it.desconto)}</td>
@@ -842,6 +888,7 @@ const Condicionais = (() => {
   }
 
   function ligarFormulario() {
+    $('#cond-obs')?.addEventListener('input', ajustarAlturaObs);
     let timerCliente = null;
     let timerPeca = null;
     const buscarCliente = async () => {
