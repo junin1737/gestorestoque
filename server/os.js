@@ -1531,8 +1531,9 @@ async function listar(filtros = {}) {
       for (const p of busca.split(/\s+/).filter(Boolean)) {
         const numero = /^\d+$/.test(p) ? Number(p) : -1;
         where.push(`(O.ID_OS = ? OR UPPER(COALESCE(O.CLI_NOME, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.EQUIPAMENTO, '')) CONTAINING UPPER(?)
-          OR UPPER(COALESCE(O.DEFEITO, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.QUEM_TROUXE, '')) CONTAINING UPPER(?)${apelidoOs})`);
-        params.push(numero, p, p, p, p);
+          OR UPPER(COALESCE(O.DEFEITO, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.QUEM_TROUXE, '')) CONTAINING UPPER(?)
+          OR UPPER(COALESCE(O.OBS, '')) CONTAINING UPPER(?)${apelidoOs})`);
+        params.push(numero, p, p, p, p, p);
         if (temApelido) params.push(p);
       }
     }

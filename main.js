@@ -1,6 +1,6 @@
 'use strict';
 const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell } = require('electron');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -28,14 +28,18 @@ const edicao = require('./server/edicao');
 let mainWindow;
 let tray = null;
 let encerrando = false;
-let avisouBandeja = false;
 let updateCheckStarted = false;
 
 function mostrarJanela() {
-  if (!mainWindow) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady()) createWindow();
+    return;
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  mainWindow.setAlwaysOnTop(true);
+  mainWindow.setAlwaysOnTop(false);
 }
 
 function encerrarApp() {
@@ -99,21 +103,6 @@ function checarRotinaDesligamento() {
     if (!pedido) return;
     try { encerrarApp(); } catch { /* ignore */ }
   }, 1000);
-}
-
-function esconderNaBandeja() {
-  if (!mainWindow) return;
-  mainWindow.hide();
-  if (!avisouBandeja && tray) {
-    avisouBandeja = true;
-    try {
-      tray.displayBalloon({
-        iconType: 'info',
-        title: NOME_APP,
-        content: 'O servidor continua funcionando aqui, perto do relógio. Clique com o botão direito para abrir ou encerrar.',
-      });
-    } catch { /* balão é opcional */ }
-  }
 }
 
 function criarBandeja() {
@@ -181,20 +170,6 @@ ipcMain.handle('app:checkUpdate', async (_e, { silent } = {}) => {
   return promptAndUpdate(mainWindow);
 });
 
-/** O instalador assistido se chama gestorestoque-online-<versão>.exe. Fechar a janela nesse momento encerra de verdade. */
-function instaladorPediuFechar() {
-  try {
-    const saida = execFileSync('tasklist', ['/FO', 'CSV', '/NH'], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 4000,
-    });
-    return /gestorestoque-online-\d/i.test(saida);
-  } catch {
-    return false;
-  }
-}
-
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1100,
@@ -212,19 +187,8 @@ function createWindow() {
     },
   });
 
-  mainWindow.on('close', (e) => {
-    if (encerrando) return;
-    // O instalador manda fechar a janela. Sem isto o Gestor só vai para a bandeja e a instalação trava.
-    if (instaladorPediuFechar()) {
-      encerrando = true;
-      return;
-    }
-    e.preventDefault();
-    esconderNaBandeja();
-  });
-  mainWindow.on('minimize', (e) => {
-    e.preventDefault();
-    esconderNaBandeja();
+  mainWindow.on('close', () => {
+    encerrando = true;
   });
 
   function pedirAtualizacao() {
@@ -280,7 +244,13 @@ if (gotLock) {
     } catch { /* ignore */ }
   });
 
-  app.on('before-quit', () => { encerrando = true; });
+  app.on('before-quit', () => {
+    encerrando = true;
+    if (tray) {
+      tray.destroy();
+      tray = null;
+    }
+  });
   app.whenReady().then(() => {
     // Quem já tinha ativado antes: passa a abrir direto na bandeja.
     if (app.getLoginItemSettings(itemLoginAntigo).openAtLogin) definirIniciarComWindows(true);

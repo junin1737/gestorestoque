@@ -296,7 +296,7 @@ const Servicos = (() => {
     const f = st.filtros;
     const opt = (v, t, atual) => `<option value="${esc(v)}" ${String(atual) === String(v) ? 'selected' : ''}>${esc(t)}</option>`;
     const filtros = `<div class="os-filtros">
-      <label class="os-busca">${ic('busca', 'p')}<input class="oc" type="search" data-os-f="q" value="${esc(f.q)}" placeholder="Número, cliente, equipamento, defeito, quem trouxe…" aria-label="Buscar O.S" /></label>
+      <label class="os-busca">${ic('busca', 'p')}<input class="oc" type="search" data-os-f="q" value="${esc(f.q)}" placeholder="Número, cliente, equipamento, defeito, observação…" aria-label="Buscar O.S" /></label>
       <select class="oc" data-os-f="tecnico" aria-label="Técnico">${opt('', 'Técnico: todos', f.tecnico)}${d.tecnicos.map((t) => opt(t.id, t.nome, f.tecnico)).join('')}</select>
       <select class="oc" data-os-f="status" aria-label="Status">${opt('', 'Status: todos', f.status)}${ativos.map((s) => opt(s.id, s.descricao, f.status)).join('')}</select>
       <select class="oc" data-os-f="tipo" aria-label="Tipo">${opt('', 'Tipo: todos', f.tipo)}${opt('I', 'Interna', f.tipo)}${opt('E', 'Externa', f.tipo)}</select>
