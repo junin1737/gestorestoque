@@ -5,5 +5,5 @@ Firebird 2.5 e 5.0 sem driver no computador. Quando o servidor cai, trabalha num
 SQLite temporária (contingência) e sincroniza depois.
 """
 
-VERSAO = "1.0.0"
+VERSAO = "1.0.1"
 NOME = "Gestor O.S"

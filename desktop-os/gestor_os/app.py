@@ -29,12 +29,40 @@ INTERVALO_COPIA = 5 * 60  # renovação da cópia da contingência
 INTERVALO_ATUALIZACAO = 60 * 60
 
 
+def _trazer_janela_existente():
+    """A segunda abertura encontra a janela que já está rodando e traz ela para frente."""
+    user32 = ctypes.windll.user32
+    enumerar = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    achou = []
+
+    def cada(hwnd, _):
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        if buf.value.startswith(NOME):
+            achou.append(hwnd)
+            return False
+        return True
+
+    user32.EnumWindows(enumerar(cada), 0)
+    if not achou:
+        return
+    hwnd = achou[0]
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    user32.SetForegroundWindow(hwnd)
+
+
 def uma_instancia():
     """Só um app por computador (o atalho gestoros:// não abre outra janela)."""
     if sys.platform != "win32":
         return True
     ctypes.windll.kernel32.CreateMutexW(None, False, "Global\\GestorOS-Desktop")
-    return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        _trazer_janela_existente()
+        return False
+    return True
 
 
 class App:
@@ -52,6 +80,7 @@ class App:
         self._ultima_copia = 0.0
         self._ultima_atualizacao = 0.0
         self._sincronizando = threading.Lock()
+        self._parar = threading.Event()
 
     # ------------------------------------------------------------------ telas
 
@@ -80,12 +109,24 @@ class App:
             f"{NOME} {VERSAO}", self.url_inicial(), js_api=Ponte(self),
             width=1320, height=860, min_size=(960, 620), text_select=True,
         )
+        self.janela.events.closed += self._ao_fechar
+        threading.Thread(target=self._vigia, name="vigia", daemon=True).start()
         webview.start(
-            self._vigia,
             private_mode=False,
             storage_path=str(config.pasta_dados() / "webview"),
             user_agent=f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) GestorOS-Desktop/{VERSAO}",
         )
+
+    def _ao_fechar(self):
+        """Fechar a janela encerra o processo. Janela escondida de impressão não pode segurar o app."""
+        self._parar.set()
+        for w in list(getattr(self._webview, "windows", []) or []):
+            if w is self.janela:
+                continue
+            try:
+                w.destroy()
+            except Exception:  # noqa: BLE001
+                pass
 
     # ------------------------------------------------------------------ servidor
 
@@ -120,12 +161,12 @@ class App:
     # ------------------------------------------------------------------ vigia em segundo plano
 
     def _vigia(self):
-        while True:
+        while not self._parar.is_set():
             try:
                 self._uma_volta()
             except Exception as err:  # noqa: BLE001 - o vigia nunca pode morrer
                 print("vigia:", err)
-            time.sleep(INTERVALO_VIGIA)
+            self._parar.wait(INTERVALO_VIGIA)
 
     def _uma_volta(self):
         if self.modo == "config":
@@ -248,7 +289,9 @@ class App:
 
         def carregou():
             if impressora and _imprimir_webview2(w, impressora):
-                threading.Timer(20, w.destroy).start()
+                timer = threading.Timer(20, w.destroy)
+                timer.daemon = True
+                timer.start()
                 return
             w.show()
             w.evaluate_js("window.print()")

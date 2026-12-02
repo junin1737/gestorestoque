@@ -28,6 +28,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Testes falharam: o instalador não foi gerado.
   --icon ..\build\icon.ico `
   --add-data "gestor_os\web;gestor_os\web" `
   iniciar.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller falhou ($LASTEXITCODE)." }
 
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 não encontrado.' }
