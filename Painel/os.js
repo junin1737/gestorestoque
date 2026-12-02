@@ -861,7 +861,7 @@ const Servicos = (() => {
     raizEl().innerHTML = `<div class="os">
       <div class="os-topo"><button type="button" class="ob ghost" data-os-voltar>${ic('esq', 'p')}Quadro</button><span class="os-esp"></span>
         ${o.cancelada ? `<span class="os-cancelada-tag">${ic('x', 'p')}Cancelada</span>` : ''}
-        ${o.importada ? `<span class="os-travada">${ic('cadeado', 'p')}Importada na venda. Não pode ser editada nem cancelada.</span>` : (o.condicional ? `<span class="os-travada">${ic('venda', 'p')}Ligada ao condicional ${o.condicional} · os itens são alterados lá</span>` : (tr ? `<span class="os-travada">${ic('venda', 'p')}Na venda gerencial · pedido ${o.id_pedido}</span>` : ''))}</div>
+        ${o.importada ? `<span class="os-travada">${ic('cadeado', 'p')}Importada na venda. Produto e serviço ainda podem ser incluídos. A venda já feita não muda.</span>` : (o.condicional ? `<span class="os-travada">${ic('venda', 'p')}Ligada ao condicional ${o.condicional} · os itens são alterados lá</span>` : (tr ? `<span class="os-travada">${ic('venda', 'p')}Na venda gerencial · pedido ${o.id_pedido}</span>` : ''))}</div>
       <div class="os-edit"><div>${cab}${cli}${eq}<section class="os-grupo" id="os-itens"></section><section class="os-grupo" id="os-totais"></section></div>
       <aside class="os-lateral" style="display:grid;gap:14px" id="os-lateral"></aside></div></div>`;
     renderItens();
@@ -873,7 +873,7 @@ const Servicos = (() => {
   function renderItens() {
     const o = st.os;
     calcular(o);
-    const tr = travada();
+    const tr = !!o.cancelada || (travada() && !o.importada);
     const lista = o.itens.map((it, i) => ({ it, i })).filter(({ it }) => it.tipo === st.aba);
     const np = o.itens.filter((i) => i.tipo === 'P').length;
     const ns = o.itens.filter((i) => i.tipo === 'S').length;
@@ -899,7 +899,7 @@ const Servicos = (() => {
 
   function renderTotais() {
     const o = st.os;
-    const tr = travada();
+    const tr = travada() || !!o.importada || !!o.cancelada;
     const t = calcular(o);
     const campo = (id, rotulo, valor, cadeado) => `<div class="os-campo"><label for="${id}">${rotulo}</label><input class="oc num" id="${id}" inputmode="decimal" placeholder="0,00" value="${esc(moedaCampo(valor))}" ${tr ? 'disabled' : ''} ${cadeado ? `title="Acima de ${cadeado}% pede senha"` : ''} /></div>`;
     const tiles = [
@@ -1166,8 +1166,9 @@ const Servicos = (() => {
     ligarItens();
     if (st.os.cancelada || st.os.importada) {
       $$('input, textarea, select, button', r).forEach((el) => {
-        if (el.matches('[data-os-voltar], [data-os-imprimir], [data-os-hist], [data-fechar], [data-os-trocar-entrega]')) return;
+        if (el.matches('[data-os-voltar], [data-os-imprimir], [data-os-hist], [data-os-whats], [data-fechar], [data-os-trocar-entrega]')) return;
         if (st.os.importada && el.id === 'os-status') return;
+        if (st.os.importada && !st.os.cancelada && el.matches('[data-os-item-inc], [data-os-item-alt], [data-os-item-exc], [data-aba], [data-os-gravar]')) return;
         el.disabled = true;
       });
     }
@@ -1488,7 +1489,7 @@ const Servicos = (() => {
     $$('[data-aba]', box).forEach((b) => b.addEventListener('click', () => { st.aba = b.dataset.aba; st.itemSel = -1; renderItens(); ligarItens(); }));
     $$('tr[data-item]', box).forEach((tr) => {
       tr.addEventListener('click', () => { st.itemSel = Number(tr.dataset.item); renderItens(); ligarItens(); });
-      tr.addEventListener('dblclick', () => { if (!travada()) janelaItem(Number(tr.dataset.item)); });
+      tr.addEventListener('dblclick', () => { if (!st.os.cancelada && !(travada() && !st.os.importada)) janelaItem(Number(tr.dataset.item)); });
     });
     $$('[data-os-item-inc]', box).forEach((b) => b.addEventListener('click', () => {
       st.aba = b.dataset.osItemInc === 'S' ? 'S' : 'P';

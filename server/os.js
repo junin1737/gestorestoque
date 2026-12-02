@@ -1753,7 +1753,8 @@ async function salvar(body, usuario, opcoes = {}) {
     const atual = id ? await lerOs(db, id) : null;
     if (id && !atual) throw new Error('O.S não encontrada.');
     if (atual?.cancelada) throw new Error('O.S cancelada não pode ser editada.');
-    if (atual?.importada) throw new Error('O.S importada não pode ser editada.');
+    // Importada na venda: cabeçalho e cancelamento continuam travados, mas produto e serviço ainda entram na O.S.
+    const importada = !!atual?.importada;
     if (atual && opcoes.versaoBase && !opcoes.forcar && atual.versao !== num(opcoes.versaoBase)) {
       const err = new Error(`A O.S ${id} foi alterada no servidor depois da cópia da contingência.`);
       err.code = 'CONFLITO';
@@ -1767,8 +1768,8 @@ async function salvar(body, usuario, opcoes = {}) {
       throw new Error('Escolha um funcionário com a função Técnico no cadastro.');
     }
     // Sincronizado com o condicional: os itens moram no pedido e podem ser alterados pela O.S.
-    const sincronizada = !!atual?.id_pedido && lerSincronizarOsCond() && !atual?.importada;
-    const enviada = !!atual?.id_pedido && !sincronizada;
+    const sincronizada = !!atual?.id_pedido && lerSincronizarOsCond() && !importada;
+    const enviada = !!atual?.id_pedido && !sincronizada && !importada;
     if (enviada) {
       // Depois de ir para a venda, itens, valores e cliente ficam como foram enviados.
       entrada.itens = atual.itens;
@@ -1886,6 +1887,12 @@ async function salvar(body, usuario, opcoes = {}) {
             idItem, codigo, it.seq, it.id_identificador, it.descricao, it.tipo, it.unidade, it.qtd, it.vlr_unit,
             it.desc_item, it.acres_item, it.rateio_desc, it.rateio_acres, it.total,
           ]);
+        }
+        if (importada) {
+          const chave = (lista) => (lista || []).map((it) => `${it.id_identificador}:${it.qtd}:${it.vlr_unit}`).join('|');
+          if (chave(atual?.itens) !== chave(entrada.itens)) {
+            await historico(tx, codigo, usuario, 'Produto ou serviço incluído depois da venda importada. A venda já feita não muda.');
+          }
         }
       }
       for (const l of liberacoes) {
