@@ -1544,7 +1544,7 @@ const Servicos = (() => {
     const servico = editando ? editando.tipo === 'S' : st.aba === 'S';
     const nomeTipo = servico ? 'serviço' : 'produto';
     let escolhido = editando ? { id_identificador: editando.id_identificador, descricao: editando.descricao, unidade: editando.unidade, prc_venda: editando.vlr_unit } : null;
-    const resultado = await janela(`<header><div><h2>${editando ? 'Alterar' : 'Incluir'} ${nomeTipo}</h2><p>Busca por código, código de barras, descrição, referência ou descrição complementar</p></div><span class="os-esp"></span><button type="button" class="ob ico sm" data-fechar="" aria-label="Fechar">${ic('x', 'p')}</button></header>
+    const resultado = await janela(`<header><div><h2>${editando ? 'Alterar' : 'Incluir'} ${nomeTipo}</h2><p>${servico ? 'Busca por código, descrição, referência ou parte da observação' : 'Busca por código, código de barras, descrição, referência ou descrição complementar'}</p></div><span class="os-esp"></span><button type="button" class="ob ico sm" data-fechar="" aria-label="Fechar">${ic('x', 'p')}</button></header>
       <div class="corpo">
         <div class="os-campo"><input class="oc" id="it-busca" type="search" placeholder="Pesquisar ${nomeTipo}" autocomplete="off" value="${esc(editando?.descricao || '')}" ${editando ? 'disabled' : ''} aria-label="Pesquisar" /></div>
         <div class="os-res" id="it-res" hidden></div>
@@ -1577,7 +1577,7 @@ const Servicos = (() => {
         const pintar = () => {
           res.hidden = !itens.length && !busca.value.trim();
           res.innerHTML = itens.map((p, i) => `<button type="button" data-i="${i}" class="${i === sel ? 'sel' : ''}"><div><b style="font-weight:600">${esc(p.descricao)}</b>
-            <small>${[p.id_identificador, p.cod_barras, p.referencia ? `Ref. ${p.referencia}` : '', p.complemento, p.parecido ? 'parecido' : ''].filter(Boolean).map(esc).join(' · ')}</small></div>
+            <small>${[p.id_identificador, p.cod_barras, p.referencia ? `Ref. ${p.referencia}` : '', p.complemento, p.observacao, p.parecido ? 'parecido' : ''].filter(Boolean).map(esc).join(' · ')}</small></div>
             <div class="v">${money(p.prc_venda)}${servico ? '' : `<small class="${p.disponivel > 0 ? '' : 'sem'}">${p.disponivel > 0 ? `${qtdTxt(p.disponivel)} disponíveis` : 'sem estoque'}</small>`}</div></button>`).join('')
             || `<div class="os-legenda" style="padding:10px">Nenhum ${nomeTipo} encontrado.</div>`;
         };

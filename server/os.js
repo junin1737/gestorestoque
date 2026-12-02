@@ -1088,12 +1088,14 @@ async function buscarItens(q, aba) {
     const ligaProd = aba === 'servicos' ? 'LEFT JOIN' : 'JOIN';
     const temCmpl = await columnExists(db, t.produto, 'DESC_CMPL');
     const temInf = await columnExists(db, t.estoque, 'INFCOMPLEMENTAR');
+    const temObs = aba === 'servicos' && await columnExists(db, t.estoque, 'OBSERVACAO');
     const temReserv = await columnExists(db, t.produto, 'QTD_RESERV');
     const cmpl = temCmpl ? 'P.DESC_CMPL' : 'CAST(NULL AS VARCHAR(30))';
     const inf = temInf ? 'E.INFCOMPLEMENTAR' : 'CAST(NULL AS VARCHAR(30))';
+    const obsSql = `CAST(SUBSTRING(E.OBSERVACAO FROM 1 FOR 4000) AS VARCHAR(4000) CHARACTER SET WIN1252)`;
     const cols = `I.ID_IDENTIFICADOR, E.DESCRICAO, E.PRC_VENDA, E.UNI_MEDIDA, E.ID_TIPOITEM, E.GRADE_SERIE,
       P.COD_BARRA, P.REFERENCIA, ${cmpl} AS DESC_CMPL, P.QTD_ATUAL, ${temReserv ? 'P.QTD_RESERV' : '0'} AS QTD_RESERV,
-      N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO`;
+      N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO${temObs ? `, CAST(SUBSTRING(E.OBSERVACAO FROM 1 FOR 160) AS VARCHAR(160) CHARACTER SET WIN1252) AS OBS` : ''}`;
     const base = `FROM ${t.estoque} E
       JOIN ${t.identificador} I ON I.ID_ESTOQUE = E.ID_ESTOQUE
       ${ligaProd} ${t.produto} P ON P.ID_IDENTIFICADOR = I.ID_IDENTIFICADOR
@@ -1117,9 +1119,9 @@ async function buscarItens(q, aba) {
     }
     const partes = termo.split(/\s+/).filter(Boolean);
     const cond = partes.map(() => `(UPPER(E.DESCRICAO) CONTAINING UPPER(?) OR UPPER(COALESCE(P.REFERENCIA, '')) CONTAINING UPPER(?)
-      OR UPPER(COALESCE(${cmpl}, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(${inf}, '')) CONTAINING UPPER(?))`);
+      OR UPPER(COALESCE(${cmpl}, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(${inf}, '')) CONTAINING UPPER(?)${temObs ? ` OR UPPER(${obsSql}) CONTAINING UPPER(?)` : ''})`);
     juntar(await query(db, `SELECT FIRST 25 ${cols} ${base} AND ${cond.join(' AND ')} ORDER BY E.DESCRICAO`,
-      partes.flatMap((p) => [p, p, p, p])), false);
+      partes.flatMap((p) => (temObs ? [p, p, p, p, p] : [p, p, p, p]))), false);
     if (vistos.size < 5 && partes.length) {
       // Parecidos: cada palavra pelo começo (4 letras), qualquer uma delas.
       const raizes = partes.map((p) => p.slice(0, Math.min(4, p.length))).filter((p) => p.length >= 3);
@@ -1141,6 +1143,7 @@ async function buscarItens(q, aba) {
         cod_barras: txt(r.COD_BARRA),
         referencia: txt(r.REFERENCIA),
         complemento: txt(r.DESC_CMPL),
+        observacao: txt(r.OBS),
         disponivel: Math.round((num(r.QTD_ATUAL) - num(r.QTD_RESERV)) * 1000) / 1000,
         parecido,
       };
