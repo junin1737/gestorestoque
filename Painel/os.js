@@ -270,8 +270,17 @@ const Servicos = (() => {
   function podeArrastarCard(o) {
     if (!o || o.cancelada) return false;
     if (!o.importada) return true;
-    const etapa = tipoEtapa(statusDe(o.id_status));
-    return etapa === 'finalizada' || etapa === 'entregando';
+    return tipoEtapa(statusDe(o.id_status)) !== 'concluido';
+  }
+
+  function podeMoverImportada(origem, destino) {
+    const o = tipoEtapa(origem);
+    const d = tipoEtapa(destino);
+    if (!destino || origem?.id === destino.id) return true;
+    if (o === 'concluido') return false;
+    if (o === 'finalizada') return d === 'entregando';
+    if (o === 'entregando') return d === 'concluido';
+    return d === 'finalizada';
   }
 
   function cardHtml(o) {
@@ -574,7 +583,11 @@ const Servicos = (() => {
     });
   }
 
-  async function confirmarDestino(origem, destino) {
+  async function confirmarDestino(origem, destino, os) {
+    if (os?.importada && !podeMoverImportada(origem, destino)) {
+      msg('O.S já está na venda. Ela pode ir para Finalizada e, depois, seguir para a entrega.');
+      return null;
+    }
     if (!podeMoverPara(origem, destino)) {
       msg('Depois de finalizada a O.S só segue para a próxima etapa.');
       return null;
@@ -646,7 +659,7 @@ const Servicos = (() => {
     const atual = statusDe(st.os.id_status);
     const prox = proximaEtapa(atual);
     if (!prox) { msg('Não há próxima etapa.'); return false; }
-    const extra = await confirmarDestino(atual, prox);
+    const extra = await confirmarDestino(atual, prox, st.os);
     if (!extra) return false;
     const destino = extra.id_status ? (statusDe(extra.id_status) || prox) : prox;
     st.os.id_status = destino.id;
@@ -663,7 +676,7 @@ const Servicos = (() => {
     if (atual && atual.id_status !== idStatus) {
       const origem = statusDe(atual.id_status);
       const destino = (st.dados.statuses || st.statuses || []).find((s) => s.id === idStatus);
-      const extra = await confirmarDestino(origem, destino);
+      const extra = await confirmarDestino(origem, destino, atual);
       if (!extra) return carregarQuadro();
       const idNovo = extra.id_status || idStatus;
       const destinoReal = (st.dados.statuses || st.statuses || []).find((s) => s.id === idNovo) || destino;
@@ -695,7 +708,7 @@ const Servicos = (() => {
     m.setAttribute('role', 'menu');
     const origem = statusDe(o.id_status);
     const status = modo === 'tudo'
-      ? `<p>Mudar status</p>${st.dados.statuses.filter((s) => s.ativo && (s.id === o.id_status || podeMoverPara(origem, s))).map((s) => `<button type="button" role="menuitem" data-st="${s.id}" class="${s.id === o.id_status ? 'on' : ''}" style="--h:${esc(s.cor)}"><span class="os-icost" style="width:24px;height:24px">${ic(s.icone, 'p')}</span>${esc(s.descricao)}</button>`).join('')}`
+      ? `<p>Mudar status</p>${st.dados.statuses.filter((s) => s.ativo && (s.id === o.id_status || (o.importada ? podeMoverImportada(origem, s) : podeMoverPara(origem, s)))).map((s) => `<button type="button" role="menuitem" data-st="${s.id}" class="${s.id === o.id_status ? 'on' : ''}" style="--h:${esc(s.cor)}"><span class="os-icost" style="width:24px;height:24px">${ic(s.icone, 'p')}</span>${esc(s.descricao)}</button>`).join('')}`
       : '';
     const tecs = `<p>Técnico</p>${st.dados.tecnicos.map((t) => `<button type="button" role="menuitem" data-tec="${t.id}" class="${t.id === o.id_tecnico ? 'on' : ''}"><span class="os-av" style="width:22px;height:22px">${esc(t.iniciais)}</span>${esc(t.nome)}</button>`).join('') || '<p style="text-transform:none;font-weight:500">Nenhum técnico. Marque a função Técnico no cadastro de funcionários.</p>'}
       ${o.id_tecnico ? '<button type="button" role="menuitem" data-tec="0">Remover técnico</button>' : ''}`;
@@ -1110,7 +1123,7 @@ const Servicos = (() => {
       const anterior = st.os.id_status;
       const novoId = Number($('#os-status').value);
       if (novoId !== anterior) {
-        const extra = await confirmarDestino(statusDe(anterior), statusDe(novoId));
+        const extra = await confirmarDestino(statusDe(anterior), statusDe(novoId), st.os);
         if (!extra) { $('#os-status').value = String(anterior || ''); return; }
         st.os.id_colaborador_pendente = extra.id_colaborador || null;
         st.os.na_empresa = !!extra.na_empresa;
@@ -1802,7 +1815,7 @@ const Servicos = (() => {
       if (!st.os?.id_pedido && (etapa === 'finalizada' || etapa === 'entregando')) await oferecerConclusao(id, false);
       return;
     }
-    const extra = await confirmarDestino(atual, prox);
+    const extra = await confirmarDestino(atual, prox, st.os);
     if (!extra) return;
     const mov = await api(`/os/${id}/status`, { method: 'POST', body: { id_status: prox.id, ...extra } });
     if (!mov.ok) { msg(mov.error || 'Não foi possível mudar a etapa.'); return; }

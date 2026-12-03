@@ -3770,13 +3770,15 @@ router.post('/condicionais/:id', LANCAR_CONDICIONAL, async (req, res) => {
   }
 });
 
-/** Sincronizar O.S + Condicional: condicional que ficou "Reprovado" cancela a O.S ligada. */
+/** Sincronizar O.S + Condicional: reprovado cancela a O.S; finalizado leva a O.S para Finalizada. */
 async function sincronizarReprovado(idPedido, usuario) {
   try {
+    const osMod = require('./os');
     const doc = await condicionais.detalhe(idPedido);
     if (doc.status_reprovado && String(doc.status) === String(doc.status_reprovado)) {
-      await require('./os').cancelarPeloCondicional(idPedido, usuario);
+      await osMod.cancelarPeloCondicional(idPedido, usuario);
     }
+    await osMod.finalizarPeloCondicional(idPedido, usuario);
   } catch (err) {
     console.warn('Sincronizar O.S + Condicional:', err.message);
   }

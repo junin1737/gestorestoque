@@ -354,13 +354,14 @@ function chaveEtapa(descricao) {
   return '';
 }
 
-/** Com a venda já na gerencial, a O.S ainda pode ir para Entregando e depois para Concluído. */
+/** Com a venda já na gerencial, a O.S ainda pode ir para Finalizada (se ficou para trás), Entregando e depois para Concluído. */
 function etapaPosVenda(origemDesc, destinoDesc) {
   const o = chaveEtapa(origemDesc);
   const d = chaveEtapa(destinoDesc);
   if (o === d) return true;
   if (o === 'finalizada' && d === 'entregando') return true;
   if (o === 'entregando' && d === 'concluido') return true;
+  if (o !== 'concluido' && o !== 'entregando' && d === 'finalizada') return true;
   return false;
 }
 
@@ -1233,7 +1234,8 @@ function lerAceitaServico() {
 
 /**
  * "Sincronizar O.S + Condicional": a O.S e o pedido ligado aparecem nas duas telas, o condicional
- * mostra defeito/solução/equipamento da O.S e o status anda junto (reprovado ⇄ cancelada).
+ * mostra defeito/solução/equipamento da O.S e o status anda junto
+ * (reprovado ⇄ cancelada, finalizado → coluna Finalizada).
  * Desligado, continuam separados: o pedido da O.S não aparece no Condicional.
  */
 function lerSincronizarOsCond() {
@@ -1297,6 +1299,73 @@ async function cancelarPeloCondicional(idPedido, usuario) {
     }
     return ligadas.map((l) => num(l.ID_OS));
   });
+}
+
+function usuarioHist(usuario) {
+  if (usuario && typeof usuario === 'object') return usuario;
+  return { nome: txt(usuario, 60) || 'Condicional' };
+}
+
+/** Condicional finalizado: a O.S ligada sai de Aguardando (ou de qualquer etapa anterior) e vai para Finalizada. */
+async function finalizarOsLigadas(db, idPedido, usuario) {
+  const ligadas = await query(db, `
+    SELECT O.ID_OS, O.ID_STATUS, S.DESCRICAO
+    FROM GESTOR_OS O
+    LEFT JOIN GESTOR_OS_STATUS S ON S.ID_STATUS = O.ID_STATUS
+    WHERE O.ID_PEDIDO = ? AND COALESCE(O.CANCELADA, 'N') <> 'S'`, [num(idPedido)]);
+  if (!ligadas.length) return [];
+  const destino = (await lerStatus(db)).find((s) => s.ativo && chaveEtapa(s.descricao) === 'finalizada');
+  if (!destino) return [];
+  const ids = [];
+  for (const l of ligadas) {
+    const etapa = chaveEtapa(l.DESCRICAO);
+    if (etapa === 'finalizada' || etapa === 'entregando' || etapa === 'concluido') continue;
+    const idOs = num(l.ID_OS);
+    await withTransaction(db, async (tx) => {
+      const ordem = await query(tx, 'SELECT COALESCE(MAX(ORDEM), 0) + 1 AS O FROM GESTOR_OS WHERE ID_STATUS = ?', [destino.id]);
+      await query(tx, `
+        UPDATE GESTOR_OS SET ID_STATUS = ?, ORDEM = ?, DT_ALTERACAO = ${sqlTimestamp()}
+        WHERE ID_OS = ?`, [destino.id, num(ordem[0]?.O) || 1, idOs]);
+      await historico(tx, idOs, usuarioHist(usuario), `O.S finalizada: condicional ${num(idPedido)} finalizado`, num(l.ID_STATUS), destino.id);
+    });
+    ids.push(idOs);
+  }
+  return ids;
+}
+
+async function finalizarPeloCondicional(idPedido, usuario) {
+  if (!lerSincronizarOsCond() || !num(idPedido)) return null;
+  return comBase(async (db) => {
+    if (!hasTable('TB_PEDIDO_VENDA') || !hasTable('TB_PED_VENDA_STATUS')) return null;
+    const fin = await query(db, `
+      SELECT FIRST 1 1 AS X
+      FROM TB_PEDIDO_VENDA P
+      JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
+      WHERE P.ID_PEDIDO = ?
+        AND UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL'
+        AND UPPER(COALESCE(S.DESCRICAO, '')) NOT CONTAINING 'REPROV'`, [num(idPedido)]);
+    if (!fin.length) return null;
+    return finalizarOsLigadas(db, num(idPedido), usuario);
+  });
+}
+
+/** O.S que ficaram em Aguardando depois que o condicional já foi finalizado. */
+async function alinharOsCondicionalFinalizado(db) {
+  if (!lerSincronizarOsCond() || !hasTable('TB_PEDIDO_VENDA') || !hasTable('TB_PED_VENDA_STATUS')) return;
+  const rows = await query(db, `
+    SELECT DISTINCT O.ID_PEDIDO
+    FROM GESTOR_OS O
+    JOIN GESTOR_OS_STATUS ST ON ST.ID_STATUS = O.ID_STATUS
+    JOIN TB_PEDIDO_VENDA P ON P.ID_PEDIDO = O.ID_PEDIDO
+    JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
+    WHERE O.ID_PEDIDO IS NOT NULL
+      AND COALESCE(O.CANCELADA, 'N') <> 'S'
+      AND UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL'
+      AND UPPER(COALESCE(S.DESCRICAO, '')) NOT CONTAINING 'REPROV'
+      AND UPPER(COALESCE(ST.DESCRICAO, '')) NOT CONTAINING 'FINAL'
+      AND UPPER(COALESCE(ST.DESCRICAO, '')) NOT CONTAINING 'ENTREG'
+      AND UPPER(COALESCE(ST.DESCRICAO, '')) NOT CONTAINING 'CONCLU'`);
+  for (const r of rows) await finalizarOsLigadas(db, num(r.ID_PEDIDO), 'Condicional');
 }
 
 function salvarAceitaServico(valor) {
@@ -1491,6 +1560,7 @@ function lista(v) {
 
 async function listar(filtros = {}) {
   return comBase(async (db) => {
+    await alinharOsCondicionalFinalizado(db);
     const { funcs, statuses, porId } = await mapasApoio(db);
     const where = [];
     const params = [];
@@ -2584,6 +2654,7 @@ module.exports = {
   salvarSincronizarOsCond,
   osDosPedidos,
   cancelarPeloCondicional,
+  finalizarPeloCondicional,
   ICONES,
   CORES,
   listar,
