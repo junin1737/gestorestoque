@@ -204,32 +204,65 @@ async function listarStatus(db) {
   }));
 }
 
-/** Número do condicional, número da O.S ligada, nome ou apelido do cliente. */
-function montarBuscaPedido(busca, temApelido, temOs) {
+/**
+ * Número do condicional, nome ou apelido do cliente.
+ * Com a sincronização ligada, também acha pela O.S: número, defeito, solução,
+ * observação, quem trouxe, técnico e a observação do pedido (as importadas do NEO).
+ */
+function montarBuscaPedido(busca, temApelido, temOs, sincroniza) {
   const termo = String(busca || '').trim();
   if (!termo) return null;
-  const apelido = temApelido
-    ? ` OR EXISTS (SELECT 1 FROM GESTOR_CLI_APELIDO AP WHERE AP.ID_CLIENTE = CL.ID_CLIENTE AND UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?))`
-    : '';
-  const n = Number(termo);
-  const idOk = /^\d+$/.test(termo) && Number.isSafeInteger(n) && n > 0 && n <= 2147483647;
-  if (idOk) {
-    const os = temOs
-      ? ` OR EXISTS (SELECT 1 FROM GESTOR_OS OX WHERE OX.ID_PEDIDO = P.ID_PEDIDO AND OX.ID_OS = ?)`
-      : '';
-    return {
-      where: [`(P.ID_PEDIDO = ?${os} OR UPPER(COALESCE(CL.NOME, '')) CONTAINING UPPER(?)${apelido})`],
-      params: temOs
-        ? (temApelido ? [n, n, termo, termo] : [n, n, termo])
-        : (temApelido ? [n, termo, termo] : [n, termo]),
-    };
-  }
   const partes = termo.split(/\s+/).map((p) => p.trim()).filter(Boolean);
   const lista = partes.length ? partes : [termo];
-  return {
-    where: lista.map(() => `(UPPER(COALESCE(CL.NOME, '')) CONTAINING UPPER(?)${apelido})`),
-    params: lista.flatMap((p) => (temApelido ? [p, p] : [p])),
-  };
+  const where = [];
+  const params = [];
+  const whereSemObs = [];
+  const paramsSemObs = [];
+  for (const p of lista) {
+    const n = Number(p);
+    const idOk = /^\d+$/.test(p) && Number.isSafeInteger(n) && n > 0 && n <= 2147483647;
+    const campos = [];
+    const vals = [];
+    if (idOk) {
+      campos.push('P.ID_PEDIDO = ?');
+      vals.push(n);
+      if (temOs) {
+        campos.push('EXISTS (SELECT 1 FROM GESTOR_OS OX WHERE OX.ID_PEDIDO = P.ID_PEDIDO AND OX.ID_OS = ?)');
+        vals.push(n);
+      }
+    }
+    campos.push(`UPPER(COALESCE(CL.NOME, '')) CONTAINING UPPER(?)`);
+    vals.push(p);
+    if (temApelido) {
+      campos.push(`EXISTS (SELECT 1 FROM GESTOR_CLI_APELIDO AP WHERE AP.ID_CLIENTE = CL.ID_CLIENTE AND UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?))`);
+      vals.push(p);
+    }
+    if (sincroniza && temOs) {
+      campos.push(`EXISTS (
+        SELECT 1 FROM GESTOR_OS OX
+        LEFT JOIN TB_FUNCIONARIO FT ON FT.ID_FUNCIONARIO = OX.ID_TECNICO
+        WHERE OX.ID_PEDIDO = P.ID_PEDIDO AND (
+          UPPER(COALESCE(OX.EQUIPAMENTO, '')) CONTAINING UPPER(?)
+          OR UPPER(COALESCE(OX.DEFEITO, '')) CONTAINING UPPER(?)
+          OR UPPER(COALESCE(OX.SOLUCAO, '')) CONTAINING UPPER(?)
+          OR UPPER(COALESCE(OX.OBS, '')) CONTAINING UPPER(?)
+          OR UPPER(COALESCE(OX.QUEM_TROUXE, '')) CONTAINING UPPER(?)
+          OR UPPER(COALESCE(OX.AUTORIZACAO, '')) CONTAINING UPPER(?)
+          OR UPPER(COALESCE(FT.NOME, '')) CONTAINING UPPER(?)
+        ))`);
+      vals.push(p, p, p, p, p, p, p);
+    }
+    whereSemObs.push(`(${campos.join(' OR ')})`);
+    paramsSemObs.push(...vals);
+    if (sincroniza) {
+      where.push(`(${campos.join(' OR ')} OR UPPER(CAST(SUBSTRING(P.OBSERVACAO FROM 1 FOR 1000) AS VARCHAR(1000))) CONTAINING UPPER(?))`);
+      params.push(...vals, p);
+    } else {
+      where.push(`(${campos.join(' OR ')})`);
+      params.push(...vals);
+    }
+  }
+  return { where, params, whereSemObs, paramsSemObs };
 }
 
 async function tabelaApelido(db) {
@@ -272,18 +305,30 @@ async function listar(statusFiltro, busca) {
       params.push(Number(filtro));
     }
     const temOs = (await query(db, `SELECT 1 AS OK FROM RDB$RELATIONS WHERE TRIM(RDB$RELATION_NAME) = 'GESTOR_OS'`)).length > 0;
-    const extra = montarBuscaPedido(busca, await tabelaApelido(db), temOs);
-    if (extra) {
-      where.push(...extra.where);
-      params.push(...extra.params);
-    }
+    const sincroniza = Number(loadAppConfig().sincronizar_os_condicional) === 1;
+    const extra = montarBuscaPedido(busca, await tabelaApelido(db), temOs, sincroniza);
     const semOs = await filtroSemOs(db);
-    if (semOs) where.push(semOs);
     const corpo = (await sqlPedido(db)).replace(/^\s*SELECT\s*/i, '');
-    const rows = await query(db, `
+    const lerLista = async (trechos, valores) => query(db, `
       SELECT FIRST 200 ${corpo}
-      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY P.DT_PEDIDO DESC, P.HR_PEDIDO DESC, P.ID_PEDIDO DESC`, params);
+      ${trechos.length ? `WHERE ${trechos.join(' AND ')}` : ''}
+      ORDER BY P.DT_PEDIDO DESC, P.HR_PEDIDO DESC, P.ID_PEDIDO DESC`, valores);
+    const montar = (buscaWhere, buscaParams) => {
+      const trechos = [...where, ...(buscaWhere || [])];
+      const valores = [...params, ...(buscaParams || [])];
+      if (semOs) trechos.push(semOs);
+      return { trechos, valores };
+    };
+    let rows;
+    const comObs = montar(extra?.where, extra?.params);
+    try {
+      rows = await lerLista(comObs.trechos, comObs.valores);
+    } catch (err) {
+      if (!sincroniza || !extra) throw err;
+      console.warn('Busca do condicional sem a observação do pedido:', err.message);
+      const sem = montar(extra.whereSemObs, extra.paramsSemObs);
+      rows = await lerLista(sem.trechos, sem.valores);
+    }
     const totais = await query(db, `
       SELECT I.ID_PEDIDO, SUM(COALESCE(I.VLR_TOTAL, 0)) AS TOTAL
       FROM TB_PED_VENDA_ITEM I

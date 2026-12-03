@@ -291,7 +291,8 @@ const Servicos = (() => {
       <div class="l1"><span class="n">O.S ${o.id}</span><span class="tp">${o.tipo === 'E' ? 'Externa' : 'Interna'} · ${o.modalidade === 'R' ? 'Remota' : 'Presencial'}</span>
         <span class="acoes"><button type="button" data-os-subir="${o.id}" title="Subir prioridade">${ic('cima')}</button><button type="button" data-os-descer="${o.id}" title="Descer prioridade">${ic('baixo')}</button><button type="button" data-os-menu="${o.id}" title="Status e técnico">${ic('pontos')}</button></span></div>
       <div class="cli">${esc(o.cliente || '—')}</div>
-      <div class="eq">${ic('monitor', 'p')}<span>${esc(o.equipamento || '')}</span></div>
+      <div class="eq">${ic('monitor', 'p')}<span>${esc(o.equipamento || o.defeito || o.obs || '')}</span></div>
+      ${o.equipamento && (o.defeito || o.obs) ? `<div class="eq"><span>${esc(o.defeito || o.obs)}</span></div>` : ''}
       <div class="l3">${tec}${o.previsao ? `<span class="prev">${ic('cal', 'p')}${o.atrasada ? 'Venceu ' : ''}${diaMes(o.previsao)}</span>` : '<span class="prev">sem previsão</span>'}
         ${o.cancelada ? '<span class="canc">Cancelada</span>' : (o.condicional ? `<span class="env" title="Ligada ao condicional ${o.condicional}">condicional ${o.condicional}</span>` : (o.enviada ? '<span class="env" title="Já está na venda gerencial">na venda</span>' : ''))}</div>
     </article>`;
@@ -305,7 +306,7 @@ const Servicos = (() => {
     const f = st.filtros;
     const opt = (v, t, atual) => `<option value="${esc(v)}" ${String(atual) === String(v) ? 'selected' : ''}>${esc(t)}</option>`;
     const filtros = `<div class="os-filtros">
-      <label class="os-busca">${ic('busca', 'p')}<input class="oc" type="search" data-os-f="q" value="${esc(f.q)}" placeholder="Número da O.S ou do condicional, cliente, equipamento…" aria-label="Buscar O.S" /></label>
+      <label class="os-busca">${ic('busca', 'p')}<input class="oc" type="search" data-os-f="q" value="${esc(f.q)}" placeholder="Número, cliente, defeito, observação, quem trouxe, técnico…" aria-label="Buscar O.S" /></label>
       <select class="oc" data-os-f="tecnico" aria-label="Técnico">${opt('', 'Técnico: todos', f.tecnico)}${d.tecnicos.map((t) => opt(t.id, t.nome, f.tecnico)).join('')}</select>
       <select class="oc" data-os-f="status" aria-label="Status">${opt('', 'Status: todos', f.status)}${ativos.map((s) => opt(s.id, s.descricao, f.status)).join('')}</select>
       <select class="oc" data-os-f="tipo" aria-label="Tipo">${opt('', 'Tipo: todos', f.tipo)}${opt('I', 'Interna', f.tipo)}${opt('E', 'Externa', f.tipo)}</select>

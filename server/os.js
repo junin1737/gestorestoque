@@ -1250,7 +1250,8 @@ function lerAceitaServico() {
 /**
  * "Sincronizar O.S + Condicional": a O.S e o pedido ligado aparecem nas duas telas, o condicional
  * mostra defeito/solução/equipamento da O.S e o status anda junto
- * (reprovado ⇄ cancelada, finalizado → coluna Finalizada).
+ * (reprovado ⇄ cancelada, finalizado na venda → coluna Finalizada,
+ * coluna Finalizada → condicional finalizado).
  * Desligado, continuam separados: o pedido da O.S não aparece no Condicional.
  */
 function lerSincronizarOsCond() {
@@ -1348,25 +1349,66 @@ async function finalizarOsLigadas(db, idPedido, usuario) {
   return ids;
 }
 
+async function pedidoVirouVenda(db, idPedido) {
+  const fin = await query(db, `
+    SELECT FIRST 1 1 AS X
+    FROM TB_PEDIDO_VENDA P
+    JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
+    WHERE P.ID_PEDIDO = ?
+      AND UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL'
+      AND UPPER(COALESCE(S.DESCRICAO, '')) NOT CONTAINING 'REPROV'`, [num(idPedido)]);
+  if (fin.length) return true;
+  if (!hasTable('TB_PED_VENDA_NFVENDA') || !hasTable('TB_PED_VENDA_ITEM')) return false;
+  const nota = await query(db, `
+    SELECT FIRST 1 1 AS X
+    FROM TB_PED_VENDA_ITEM I
+    JOIN TB_PED_VENDA_NFVENDA N ON N.ID_ITEMPED = I.ID_ITEMPED
+    WHERE I.ID_PEDIDO = ?`, [num(idPedido)]);
+  return nota.length > 0;
+}
+
 async function finalizarPeloCondicional(idPedido, usuario) {
   if (!lerSincronizarOsCond() || !num(idPedido)) return null;
   return comBase(async (db) => {
     if (!hasTable('TB_PEDIDO_VENDA') || !hasTable('TB_PED_VENDA_STATUS')) return null;
-    const fin = await query(db, `
-      SELECT FIRST 1 1 AS X
-      FROM TB_PEDIDO_VENDA P
-      JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
-      WHERE P.ID_PEDIDO = ?
-        AND UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL'
-        AND UPPER(COALESCE(S.DESCRICAO, '')) NOT CONTAINING 'REPROV'`, [num(idPedido)]);
-    if (!fin.length) return null;
+    if (!(await pedidoVirouVenda(db, num(idPedido)))) return null;
     return finalizarOsLigadas(db, num(idPedido), usuario);
   });
 }
 
-/** O.S que ficaram em Aguardando depois que o condicional já foi finalizado. */
+/** O card foi para Finalizada: o condicional ligado fica com a situação Finalizado do Clipp. */
+async function finalizarCondicionalPelaOs(db, idPedido) {
+  if (!lerSincronizarOsCond() || !num(idPedido)) return false;
+  if (!hasTable('TB_PEDIDO_VENDA') || !hasTable('TB_PED_VENDA_STATUS')) return false;
+  const atual = await query(db, `
+    SELECT UPPER(COALESCE(S.DESCRICAO, '')) AS DESCRICAO
+    FROM TB_PEDIDO_VENDA P
+    LEFT JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
+    WHERE P.ID_PEDIDO = ?`, [num(idPedido)]);
+  if (!atual.length) return false;
+  const desc = String(atual[0].DESCRICAO || '');
+  if (desc.includes('REPROV') || desc.includes('FINAL')) return false;
+  const dest = await query(db, `
+    SELECT FIRST 1 ID_STATUS
+    FROM TB_PED_VENDA_STATUS
+    WHERE COALESCE(STATUS, 'A') = 'A'
+      AND UPPER(COALESCE(DESCRICAO, '')) CONTAINING 'FINAL'
+      AND UPPER(COALESCE(DESCRICAO, '')) NOT CONTAINING 'REPROV'
+    ORDER BY ID_STATUS`);
+  if (!dest.length) return false;
+  await query(db, `UPDATE TB_PEDIDO_VENDA SET ID_STATUS = ? WHERE ID_PEDIDO = ?`, [num(dest[0].ID_STATUS), num(idPedido)]);
+  return true;
+}
+
+/** O.S que ficaram para trás depois que o condicional virou venda (status Finalizado ou nota). */
 async function alinharOsCondicionalFinalizado(db) {
   if (!lerSincronizarOsCond() || !hasTable('TB_PEDIDO_VENDA') || !hasTable('TB_PED_VENDA_STATUS')) return;
+  const nota = hasTable('TB_PED_VENDA_NFVENDA') && hasTable('TB_PED_VENDA_ITEM')
+    ? `OR EXISTS (
+        SELECT 1 FROM TB_PED_VENDA_ITEM I
+        JOIN TB_PED_VENDA_NFVENDA N ON N.ID_ITEMPED = I.ID_ITEMPED
+        WHERE I.ID_PEDIDO = O.ID_PEDIDO)`
+    : '';
   const rows = await query(db, `
     SELECT DISTINCT O.ID_PEDIDO
     FROM GESTOR_OS O
@@ -1375,8 +1417,11 @@ async function alinharOsCondicionalFinalizado(db) {
     JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
     WHERE O.ID_PEDIDO IS NOT NULL
       AND COALESCE(O.CANCELADA, 'N') <> 'S'
-      AND UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL'
-      AND UPPER(COALESCE(S.DESCRICAO, '')) NOT CONTAINING 'REPROV'
+      AND (
+        (UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL'
+          AND UPPER(COALESCE(S.DESCRICAO, '')) NOT CONTAINING 'REPROV')
+        ${nota}
+      )
       AND UPPER(COALESCE(ST.DESCRICAO, '')) NOT CONTAINING 'FINAL'
       AND UPPER(COALESCE(ST.DESCRICAO, '')) NOT CONTAINING 'ENTREG'
       AND UPPER(COALESCE(ST.DESCRICAO, '')) NOT CONTAINING 'CONCLU'`);
@@ -1612,26 +1657,74 @@ async function listar(filtros = {}) {
       if (v) where.push(`UPPER(COALESCE(${col}, '')) CONTAINING UPPER(?)`), params.push(v);
     }
     const busca = txt(filtros.q, 100);
+    const sincroniza = lerSincronizarOsCond();
+    const tBusca = sincroniza ? activeTargets(loadAppConfig())[0]?.tables : null;
+    const whereSemObs = where.slice();
+    const paramsSemObs = params.slice();
     if (busca) {
       for (const p of busca.split(/\s+/).filter(Boolean)) {
-        const numero = /^\d+$/.test(p) ? Number(p) : -1;
-        where.push(`(O.ID_OS = ? OR O.ID_PEDIDO = ? OR UPPER(COALESCE(O.CLI_NOME, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.EQUIPAMENTO, '')) CONTAINING UPPER(?)
-          OR UPPER(COALESCE(O.DEFEITO, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.QUEM_TROUXE, '')) CONTAINING UPPER(?)
-          OR UPPER(COALESCE(O.OBS, '')) CONTAINING UPPER(?)${apelidoOs})`);
-        params.push(numero, numero, p, p, p, p, p);
-        if (temApelido) params.push(p);
+        const numero = /^\d+$/.test(p) && Number(p) <= 2147483647 ? Number(p) : -1;
+        const campos = [
+          'O.ID_OS = ?',
+          'O.ID_PEDIDO = ?',
+          `UPPER(COALESCE(O.CLI_NOME, '')) CONTAINING UPPER(?)`,
+          `UPPER(COALESCE(O.EQUIPAMENTO, '')) CONTAINING UPPER(?)`,
+          `UPPER(COALESCE(O.DEFEITO, '')) CONTAINING UPPER(?)`,
+          `UPPER(COALESCE(O.QUEM_TROUXE, '')) CONTAINING UPPER(?)`,
+          `UPPER(COALESCE(O.OBS, '')) CONTAINING UPPER(?)`,
+        ];
+        const vals = [numero, numero, p, p, p, p, p];
+        if (sincroniza) {
+          campos.push(
+            `UPPER(COALESCE(O.SOLUCAO, '')) CONTAINING UPPER(?)`,
+            `UPPER(COALESCE(O.AUTORIZACAO, '')) CONTAINING UPPER(?)`,
+            `UPPER(COALESCE(O.NUM_PROVISORIO, '')) CONTAINING UPPER(?)`,
+            `EXISTS (SELECT 1 FROM TB_FUNCIONARIO FT WHERE FT.ID_FUNCIONARIO = O.ID_TECNICO AND UPPER(COALESCE(FT.NOME, '')) CONTAINING UPPER(?))`,
+            `EXISTS (SELECT 1 FROM GESTOR_OS_ITEM IT WHERE IT.ID_OS = O.ID_OS AND UPPER(COALESCE(IT.DESCRICAO, '')) CONTAINING UPPER(?))`,
+          );
+          vals.push(p, p, p, p, p);
+        }
+        if (temApelido) {
+          campos.push(`EXISTS (SELECT 1 FROM GESTOR_CLI_APELIDO AP WHERE AP.ID_CLIENTE = O.ID_CLIENTE AND UPPER(COALESCE(AP.APELIDO, '')) CONTAINING UPPER(?))`);
+          vals.push(p);
+        }
+        if (sincroniza && tBusca) {
+          campos.push(`EXISTS (
+            SELECT 1 FROM TB_PED_VENDA_ITEM PI
+            JOIN ${tBusca.identificador} IDN ON IDN.ID_IDENTIFICADOR = PI.ID_IDENTIFICADOR
+            JOIN ${tBusca.estoque} E ON E.ID_ESTOQUE = IDN.ID_ESTOQUE
+            WHERE PI.ID_PEDIDO = O.ID_PEDIDO AND COALESCE(TRIM(PI.ITEM_CANCEL), 'N') <> 'S'
+              AND UPPER(COALESCE(E.DESCRICAO, '')) CONTAINING UPPER(?))`);
+          vals.push(p);
+          campos.push(`EXISTS (
+            SELECT 1 FROM TB_PEDIDO_VENDA PP
+            WHERE PP.ID_PEDIDO = O.ID_PEDIDO
+              AND UPPER(CAST(SUBSTRING(PP.OBSERVACAO FROM 1 FOR 1000) AS VARCHAR(1000))) CONTAINING UPPER(?))`);
+          vals.push(p);
+        }
+        where.push(`(${campos.join(' OR ')})`);
+        params.push(...vals);
+        whereSemObs.push(`(${campos.filter((c) => !c.includes('PP.OBSERVACAO')).join(' OR ')})`);
+        paramsSemObs.push(...vals.slice(0, sincroniza && tBusca ? -1 : undefined));
       }
     }
     // Finalizadas antigas não lotam o quadro: sem filtro de data, mostra as dos últimos 30 dias.
     const finais = statuses.filter((s) => s.final).map((s) => s.id);
     const temData = ['emissaoDe', 'emissaoAte', 'entregaDe', 'entregaAte', 'previsaoDe', 'previsaoAte'].some((k) => filtros[k]);
     if (finais.length && !temData && !busca && !cli) {
-      where.push(`(O.ID_STATUS NOT IN (${finais.join(',')}) OR O.DT_ALTERACAO >= ?)`);
-      params.push(somarDias(isoHoje(), -30));
+      const corte = `(O.ID_STATUS NOT IN (${finais.join(',')}) OR O.DT_ALTERACAO >= ?)`;
+      const dia = somarDias(isoHoje(), -30);
+      where.push(corte);
+      params.push(dia);
+      whereSemObs.push(corte);
+      paramsSemObs.push(dia);
     }
-    const rows = await query(db, `
+    const sqlQuadro = (trechos) => `
       SELECT FIRST 600 O.ID_OS, O.DT_EMISSAO, O.TIPO, O.MODALIDADE, O.ID_STATUS, O.ID_TECNICO, O.QUEM_TROUXE,
-             O.EQUIPAMENTO, O.DT_PREVISAO, O.DT_ENTREGA, O.ORDEM, O.ID_CLIENTE, O.CLI_NOME, O.ID_PEDIDO, O.TOTAL, O.CANCELADA,
+             O.EQUIPAMENTO, O.DEFEITO, O.OBS, O.DT_PREVISAO, O.DT_ENTREGA, O.ORDEM, O.ID_CLIENTE, O.CLI_NOME, O.ID_PEDIDO, O.TOTAL, O.CANCELADA,`;
+    let rows;
+    try {
+      rows = await query(db, `${sqlQuadro(where)}
              CASE WHEN O.ID_PEDIDO IS NOT NULL AND (
                EXISTS (SELECT 1 FROM TB_PEDIDO_VENDA P JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
                  WHERE P.ID_PEDIDO = O.ID_PEDIDO AND UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL')
@@ -1641,6 +1734,20 @@ async function listar(filtros = {}) {
       FROM GESTOR_OS O
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY O.ORDEM, O.ID_OS DESC`, params);
+    } catch (err) {
+      if (!sincroniza || !busca) throw err;
+      console.warn('Busca da O.S sem a observação do condicional:', err.message);
+      rows = await query(db, `${sqlQuadro(whereSemObs)}
+             CASE WHEN O.ID_PEDIDO IS NOT NULL AND (
+               EXISTS (SELECT 1 FROM TB_PEDIDO_VENDA P JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
+                 WHERE P.ID_PEDIDO = O.ID_PEDIDO AND UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL')
+               OR EXISTS (SELECT 1 FROM TB_PED_VENDA_ITEM I JOIN TB_PED_VENDA_NFVENDA N ON N.ID_ITEMPED = I.ID_ITEMPED
+                 WHERE I.ID_PEDIDO = O.ID_PEDIDO)
+             ) THEN 'S' ELSE 'N' END AS IMPORTADA
+      FROM GESTOR_OS O
+      ${whereSemObs.length ? `WHERE ${whereSemObs.join(' AND ')}` : ''}
+      ORDER BY O.ORDEM, O.ID_OS DESC`, paramsSemObs);
+    }
     const cards = rows.map((r) => {
       const os = mapOs(r, funcs, porId);
       return {
@@ -1652,6 +1759,8 @@ async function listar(filtros = {}) {
         id_tecnico: os.id_tecnico,
         cliente: os.cliente.nome,
         equipamento: os.equipamento,
+        defeito: os.defeito.replace(/\s+/g, ' ').slice(0, 90),
+        obs: os.obs.replace(/\s+/g, ' ').slice(0, 90),
         quem_trouxe: os.quem_trouxe,
         previsao: os.previsao,
         atrasada: os.atrasada,
@@ -1710,7 +1819,7 @@ async function itensDoPedidoLigado(db, idPedido) {
   }));
 }
 
-/** O condicional gravou: a O.S ligada fica com os mesmos itens, totais e cliente. */
+/** O condicional gravou: a O.S ligada fica com os mesmos itens, totais, cliente e observação. */
 async function espelharCondicionalNaOs(idPedido) {
   if (!lerSincronizarOsCond() || !num(idPedido)) return null;
   return comBase(async (db) => {
@@ -1718,12 +1827,21 @@ async function espelharCondicionalNaOs(idPedido) {
       SELECT ID_OS, ID_CLIENTE FROM GESTOR_OS
       WHERE ID_PEDIDO = ? AND COALESCE(CANCELADA, 'N') <> 'S'`, [num(idPedido)]);
     if (!ligadas.length) return null;
-    const ped = await query(db, 'SELECT ID_CLIENTE FROM TB_PEDIDO_VENDA WHERE ID_PEDIDO = ?', [num(idPedido)]);
+    let ped;
+    try {
+      ped = await query(db, `
+        SELECT ID_CLIENTE, CAST(SUBSTRING(OBSERVACAO FROM 1 FOR 1000) AS VARCHAR(1000)) AS OBS
+        FROM TB_PEDIDO_VENDA WHERE ID_PEDIDO = ?`, [num(idPedido)]);
+    } catch (err) {
+      console.warn('Observação do condicional na O.S:', err.message);
+      ped = await query(db, 'SELECT ID_CLIENTE FROM TB_PEDIDO_VENDA WHERE ID_PEDIDO = ?', [num(idPedido)]);
+    }
     if (!ped.length) return null;
     const itens = await itensDoPedidoLigado(db, idPedido);
     const calc = calcular({ itens, desc_geral: 0, acres_geral: 0, frete: 0, deslocamento: 0 });
     const idCliente = num(ped[0].ID_CLIENTE);
     const cli = idCliente ? await lerCliente(db, idCliente) : null;
+    const obs = Object.prototype.hasOwnProperty.call(ped[0], 'OBS') ? texto(ped[0].OBS, 1000) : null;
     for (const l of ligadas) {
       const idOs = num(l.ID_OS);
       await withTransaction(db, async (tx) => {
@@ -1735,7 +1853,7 @@ async function espelharCondicionalNaOs(idPedido) {
               ID_ITEM, ID_OS, SEQ, ID_IDENTIFICADOR, DESCRICAO, TIPO, UNIDADE, QTD, VLR_UNIT,
               DESC_ITEM, ACRES_ITEM, RATEIO_DESC, RATEIO_ACRES, TOTAL
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-            idItem, idOs, it.seq, it.id_identificador, it.descricao, it.tipo, it.unidade, it.qtd, it.vlr_unit,
+            idItem, idOs, it.seq, it.id_identificador, txt(it.descricao, 200), it.tipo, txt(it.unidade, 6) || 'UN', it.qtd, it.vlr_unit,
             it.desc_item, it.acres_item, it.rateio_desc, it.rateio_acres, it.total,
           ]);
         }
@@ -1743,13 +1861,17 @@ async function espelharCondicionalNaOs(idPedido) {
           'TOTAL_PRODUTOS = ?', 'TOTAL_SERVICOS = ?', 'TOTAL = ?', `DT_ALTERACAO = ${sqlTimestamp()}`,
         ];
         const vals = [calc.totais.bruto_produtos, calc.totais.bruto_servicos, calc.totais.total];
-        if (cli && num(l.ID_CLIENTE) !== cli.id) {
+        if (cli) {
           sets.push('ID_CLIENTE = ?', 'CLI_NOME = ?', 'CLI_DOC = ?', 'CLI_FONE = ?', 'CLI_ENDERECO = ?', 'CLI_DADOS = ?');
           vals.push(cli.id, txt(cli.nome, 100), txt(cli.documento, 20) || null, txt(cli.telefone, 30) || null, txt(cli.endereco, 250) || null, JSON.stringify(cli.dados || {}).slice(0, 6000));
         }
+        if (obs != null) {
+          sets.push('OBS = ?');
+          vals.push(obs || null);
+        }
         vals.push(idOs);
         await query(tx, `UPDATE GESTOR_OS SET ${sets.join(', ')} WHERE ID_OS = ?`, vals);
-        await historico(tx, idOs, { nome: 'Condicional' }, `Itens atualizados pelo condicional ${num(idPedido)}`);
+        await historico(tx, idOs, { nome: 'Condicional' }, `Atualizada pelo condicional ${num(idPedido)}`);
       });
     }
     return ligadas.map((l) => num(l.ID_OS));
@@ -2249,6 +2371,9 @@ async function mudarStatus(id, idStatus, usuario, extra) {
           ${novo.final && !os.entrega ? `, DT_ENTREGA = ${sqlTimestamp()}` : ''}
         WHERE ID_OS = ?`, [novo.id, num(ordem[0]?.O) || 1, os.id]);
       await historico(tx, os.id, usuario, `Status: ${os.status?.descricao || '—'} → ${novo.descricao}`, os.id_status, novo.id);
+      if (chaveEtapa(novo.descricao) === 'finalizada' && os.id_pedido && await finalizarCondicionalPelaOs(tx, os.id_pedido)) {
+        await historico(tx, os.id, usuario, `Condicional ${os.id_pedido} marcado como finalizado`);
+      }
       if (naEmpresa) {
         if (!quemTrouxe) throw new Error('Informe quem trouxe o equipamento.');
         await query(tx, 'UPDATE GESTOR_OS SET QUEM_TROUXE = ? WHERE ID_OS = ?', [quemTrouxe, os.id]);
