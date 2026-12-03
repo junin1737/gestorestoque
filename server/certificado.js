@@ -270,6 +270,11 @@ async function testFiscalConfig(override = {}) {
   };
 }
 
+/** Senha do A1 já guardada. Quem emite a NFS-e precisa dela para assinar. */
+function abrirSenha(senhaEnc) {
+  return decryptSecret(senhaEnc);
+}
+
 module.exports = {
   defaultFiscalConfig,
   getFiscalConfig,
@@ -278,5 +283,6 @@ module.exports = {
   listWindowsCertificates,
   testFiscalConfig,
   cnpjDoCertificado,
+  abrirSenha,
   decryptSecret,
 };

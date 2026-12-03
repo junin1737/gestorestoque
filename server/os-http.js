@@ -4,6 +4,7 @@
 
 const express = require('express');
 const os = require('./os');
+const nfse = require('./nfse');
 const auth = require('./auth');
 
 const router = express.Router();
@@ -60,6 +61,8 @@ router.post('/os/categorias', rota((req) => os.cadastrarCategoria(req.body)));
 router.get('/os/clientes/:id', rota((req) => os.clienteResumo(req.params.id)));
 router.get('/os/cnpj/:cnpj', rota(async (req) => ({ empresa: await os.consultarCnpj(req.params.cnpj) })));
 router.get('/os/itens', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, rota((req) => os.buscarItens(req.query.q, req.query.aba)));
+router.get('/os/nfse/config', rota(() => nfse.lerConfigPublica()));
+router.post('/os/nfse/config', rota((req) => nfse.salvarConfig(req.body)));
 router.get('/os/config', rota(() => ({
   limites: os.lerLimites(),
   perfil: os.perfilServicos(),
@@ -131,6 +134,18 @@ router.post('/os/:id/tecnico', rota((req) => os.vincularTecnico(req.params.id, r
 router.post('/os/:id/entregador', rota((req) => os.trocarEntregador(req.params.id, req.body?.id_colaborador, usuario(req))));
 router.post('/os/:id/enviar-venda', rota((req) => os.enviarParaVenda(req.params.id, usuario(req))));
 router.post('/os/:id/cancelar', rota((req) => os.cancelar(req.params.id, usuario(req))));
+router.get('/os/:id/nfse', rota((req) => nfse.consultar(req.params.id)));
+router.post('/os/:id/nfse', rota((req) => nfse.emitir(req.params.id, usuario(req))));
+router.post('/os/:id/nfse/cancelar', rota((req) => nfse.cancelar(req.params.id, req.body || {}, usuario(req))));
+router.get('/os/:id/nfse/xml', async (req, res) => {
+  try {
+    const doc = await nfse.xmlDaOs(req.params.id);
+    res.set('Content-Disposition', `attachment; filename="${doc.nome}"`);
+    res.type('application/xml').send(doc.corpo);
+  } catch (err) {
+    res.status(400).type('text').send(err.message || 'Não foi possível baixar a NFS-e.');
+  }
+});
 router.post('/os/:id/whatsapp', rota((req) => os.enviarWhatsapp(req.params.id, req.body || {}, usuario(req))));
 router.get('/os/:id/whatsapp', rota(async (req) => {
   const { os: doc } = await os.detalhe(req.params.id);

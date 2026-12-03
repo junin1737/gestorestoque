@@ -1403,6 +1403,8 @@ function mostrarNavServicos() {
   const mostrar = podeServicos();
   if ($('#nav-servicos')) $('#nav-servicos').hidden = !mostrar;
   if ($('#nav-servicos-mobile')) $('#nav-servicos-mobile').hidden = !mostrar;
+  if ($('#nav-faturamento')) $('#nav-faturamento').hidden = !mostrar;
+  if ($('#nav-faturamento-mobile')) $('#nav-faturamento-mobile').hidden = !mostrar;
   ['nav-rel-servicos', 'nav-rel-servicos-mobile'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = !mostrar;
@@ -1818,7 +1820,7 @@ function setNavActive(page) {
   $$('#mobile-nav [data-page]').forEach((b) => b.classList.toggle('active', b.dataset.page === pagina && !atual));
   const mais = $('#btn-mais-mobile');
   if (mais) {
-    mais.classList.toggle('active', ['clientes', 'compras', 'condicionais', 'servicos', 'central-ofertas', 'alteracoes', 'relatorios', 'usuarios', 'preferencias'].includes(page));
+    mais.classList.toggle('active', ['clientes', 'compras', 'condicionais', 'servicos', 'faturamento', 'central-ofertas', 'alteracoes', 'relatorios', 'usuarios', 'preferencias'].includes(page));
   }
 }
 
@@ -1954,6 +1956,10 @@ async function showPage(page) {
     showMsg(state.servicos ? 'Sem permissão para Serviços.' : 'O módulo de Serviços não está liberado para esta loja.');
     page = 'dashboard';
   }
+  if (page === 'faturamento' && !podeServicos()) {
+    showMsg(state.servicos ? 'Sem permissão para Faturamento.' : 'O módulo de Serviços não está liberado para esta loja.');
+    page = 'dashboard';
+  }
   if (page === 'empresas') page = 'dashboard';
   if (page === 'usuarios' && !state.usuario?.supervisor) {
     showMsg('Só o supervisor cadastra os usuários do painel.');
@@ -2009,6 +2015,7 @@ async function showPage(page) {
   if ($('#page-clientes')) $('#page-clientes').hidden = page !== 'clientes';
   if ($('#page-condicionais')) $('#page-condicionais').hidden = page !== 'condicionais';
   if ($('#page-servicos')) $('#page-servicos').hidden = page !== 'servicos';
+  if ($('#page-faturamento')) $('#page-faturamento').hidden = page !== 'faturamento';
   if ($('#page-central-ofertas')) $('#page-central-ofertas').hidden = page !== 'central-ofertas';
   if ($('#page-alteracoes')) $('#page-alteracoes').hidden = page !== 'alteracoes';
   $('#page-usuarios').hidden = page !== 'usuarios';
@@ -2082,6 +2089,10 @@ async function showPage(page) {
     $('#page-title').textContent = 'Serviços';
     $('#page-sub').textContent = state.servicosPerfil?.nome ? `Ordens de serviço · ${state.servicosPerfil.nome}` : 'Ordens de serviço';
     window.Servicos?.onPageEnter();
+  } else if (page === 'faturamento') {
+    $('#page-title').textContent = 'Faturamento';
+    $('#page-sub').textContent = 'NFS-e';
+    window.Faturamento?.onPageEnter();
   } else if (page === 'central-ofertas') {
     $('#page-title').textContent = 'Central de Ofertas';
     $('#page-sub').textContent = 'Configurações e produtos da loja';
@@ -5048,6 +5059,7 @@ window.Clientes?.init({
 });
 window.CentralOfertas?.init({ api, showMsg, escapeHtml });
 window.Servicos?.init({ api, showMsg, escapeHtml, getUsuario: () => state.usuario, servicosAtivo: () => podeServicos() });
+window.Faturamento?.init();
 window.Gondola?.init({
   api,
   showMsg,

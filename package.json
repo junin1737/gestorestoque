@@ -1,6 +1,6 @@
 {
   "name": "gestor-estoque-online",
-  "version": "1.2.289-online.1",
+  "version": "1.2.290-online.1",
   "description": "Painel Administrativo de Estoque - MT Automações",
   "author": "MT Automações",
   "repository": {
@@ -21,6 +21,7 @@
     "express": "^4.18.2",
     "jimp": "^1.6.1",
     "node-firebird": "^1.1.6",
+    "node-forge": "^1.3.1",
     "qrcode": "^1.5.4",
     "sql.js": "^1.13.0",
     "ws": "^8.22.0"
