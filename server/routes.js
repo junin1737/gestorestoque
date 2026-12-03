@@ -3763,6 +3763,7 @@ router.post('/condicionais/:id', LANCAR_CONDICIONAL, async (req, res) => {
       acrescimo: req.body?.acrescimo,
       itens: req.body?.itens,
     });
+    try { await require('./os').espelharCondicionalNaOs(req.params.id); } catch (err) { console.warn('Espelhar O.S do condicional:', err.message); }
     await sincronizarReprovado(req.params.id, req.usuario?.nome);
     res.json({ ok: true, id: salvo.id });
   } catch (err) {

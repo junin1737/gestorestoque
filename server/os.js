@@ -1093,10 +1093,10 @@ async function buscarItens(q, aba) {
     const temReserv = await columnExists(db, t.produto, 'QTD_RESERV');
     const cmpl = temCmpl ? 'P.DESC_CMPL' : 'CAST(NULL AS VARCHAR(30))';
     const inf = temInf ? 'E.INFCOMPLEMENTAR' : 'CAST(NULL AS VARCHAR(30))';
-    const obsSql = `CAST(SUBSTRING(E.OBSERVACAO FROM 1 FOR 4000) AS VARCHAR(4000) CHARACTER SET WIN1252)`;
-    const cols = `I.ID_IDENTIFICADOR, E.DESCRICAO, E.PRC_VENDA, E.UNI_MEDIDA, E.ID_TIPOITEM, E.GRADE_SERIE,
+    const obsSql = `UPPER(CAST(SUBSTRING(E.OBSERVACAO FROM 1 FOR 1000) AS VARCHAR(1000)))`;
+    const cols = `I.ID_IDENTIFICADOR, E.ID_ESTOQUE, E.DESCRICAO, E.PRC_VENDA, E.UNI_MEDIDA, E.ID_TIPOITEM, E.GRADE_SERIE,
       P.COD_BARRA, P.REFERENCIA, ${cmpl} AS DESC_CMPL, P.QTD_ATUAL, ${temReserv ? 'P.QTD_RESERV' : '0'} AS QTD_RESERV,
-      N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO${temObs ? `, CAST(SUBSTRING(E.OBSERVACAO FROM 1 FOR 160) AS VARCHAR(160) CHARACTER SET WIN1252) AS OBS` : ''}`;
+      N1.DESCRICAO AS COR, N2.DESCRICAO AS TAMANHO`;
     const base = `FROM ${t.estoque} E
       JOIN ${t.identificador} I ON I.ID_ESTOQUE = E.ID_ESTOQUE
       ${ligaProd} ${t.produto} P ON P.ID_IDENTIFICADOR = I.ID_IDENTIFICADOR
@@ -1114,15 +1114,29 @@ async function buscarItens(q, aba) {
     if (/^\d+$/.test(termo)) {
       const exatos = [];
       const params = [];
-      if (Number.isSafeInteger(n) && n <= 2147483647) { exatos.push('I.ID_IDENTIFICADOR = ?'); params.push(n); }
-      exatos.push('TRIM(P.COD_BARRA) = ?'); params.push(termo);
-      juntar(await query(db, `SELECT FIRST 10 ${cols} ${base} AND (${exatos.join(' OR ')})`, params), false);
+      if (Number.isSafeInteger(n) && n <= 2147483647) {
+        exatos.push('I.ID_IDENTIFICADOR = ?'); params.push(n);
+        exatos.push('E.ID_ESTOQUE = ?'); params.push(n);
+      }
+      exatos.push(`TRIM(COALESCE(P.COD_BARRA, '')) = ?`); params.push(termo);
+      exatos.push(`TRIM(COALESCE(P.REFERENCIA, '')) = ?`); params.push(termo);
+      exatos.push(`TRIM(COALESCE(P.COD_BARRA, '')) CONTAINING ?`); params.push(termo);
+      exatos.push(`TRIM(COALESCE(P.REFERENCIA, '')) CONTAINING ?`); params.push(termo);
+      juntar(await query(db, `SELECT FIRST 20 ${cols} ${base} AND (${exatos.join(' OR ')})`, params), false);
     }
     const partes = termo.split(/\s+/).filter(Boolean);
     const cond = partes.map(() => `(UPPER(E.DESCRICAO) CONTAINING UPPER(?) OR UPPER(COALESCE(P.REFERENCIA, '')) CONTAINING UPPER(?)
-      OR UPPER(COALESCE(${cmpl}, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(${inf}, '')) CONTAINING UPPER(?)${temObs ? ` OR UPPER(${obsSql}) CONTAINING UPPER(?)` : ''})`);
+      OR UPPER(COALESCE(${cmpl}, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(${inf}, '')) CONTAINING UPPER(?))`);
     juntar(await query(db, `SELECT FIRST 25 ${cols} ${base} AND ${cond.join(' AND ')} ORDER BY E.DESCRICAO`,
-      partes.flatMap((p) => (temObs ? [p, p, p, p, p] : [p, p, p, p]))), false);
+      partes.flatMap((p) => [p, p, p, p])), false);
+    if (temObs && partes.length && vistos.size < 20) {
+      try {
+        const condObs = partes.map(() => `${obsSql} CONTAINING UPPER(?)`).join(' AND ');
+        juntar(await query(db, `SELECT FIRST 20 ${cols} ${base} AND ${condObs} ORDER BY E.DESCRICAO`, partes), false);
+      } catch (err) {
+        console.warn('Busca de serviço pela observação:', err.message);
+      }
+    }
     if (vistos.size < 5 && partes.length) {
       // Parecidos: cada palavra pelo começo (4 letras), qualquer uma delas.
       const raizes = partes.map((p) => p.slice(0, Math.min(4, p.length))).filter((p) => p.length >= 3);
@@ -1144,7 +1158,8 @@ async function buscarItens(q, aba) {
         cod_barras: txt(r.COD_BARRA),
         referencia: txt(r.REFERENCIA),
         complemento: txt(r.DESC_CMPL),
-        observacao: txt(r.OBS),
+        id_estoque: num(r.ID_ESTOQUE),
+        observacao: '',
         disponivel: Math.round((num(r.QTD_ATUAL) - num(r.QTD_RESERV)) * 1000) / 1000,
         parecido,
       };
@@ -1600,10 +1615,10 @@ async function listar(filtros = {}) {
     if (busca) {
       for (const p of busca.split(/\s+/).filter(Boolean)) {
         const numero = /^\d+$/.test(p) ? Number(p) : -1;
-        where.push(`(O.ID_OS = ? OR UPPER(COALESCE(O.CLI_NOME, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.EQUIPAMENTO, '')) CONTAINING UPPER(?)
+        where.push(`(O.ID_OS = ? OR O.ID_PEDIDO = ? OR UPPER(COALESCE(O.CLI_NOME, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.EQUIPAMENTO, '')) CONTAINING UPPER(?)
           OR UPPER(COALESCE(O.DEFEITO, '')) CONTAINING UPPER(?) OR UPPER(COALESCE(O.QUEM_TROUXE, '')) CONTAINING UPPER(?)
           OR UPPER(COALESCE(O.OBS, '')) CONTAINING UPPER(?)${apelidoOs})`);
-        params.push(numero, p, p, p, p, p);
+        params.push(numero, numero, p, p, p, p, p);
         if (temApelido) params.push(p);
       }
     }
@@ -1695,14 +1710,60 @@ async function itensDoPedidoLigado(db, idPedido) {
   }));
 }
 
+/** O condicional gravou: a O.S ligada fica com os mesmos itens, totais e cliente. */
+async function espelharCondicionalNaOs(idPedido) {
+  if (!lerSincronizarOsCond() || !num(idPedido)) return null;
+  return comBase(async (db) => {
+    const ligadas = await query(db, `
+      SELECT ID_OS, ID_CLIENTE FROM GESTOR_OS
+      WHERE ID_PEDIDO = ? AND COALESCE(CANCELADA, 'N') <> 'S'`, [num(idPedido)]);
+    if (!ligadas.length) return null;
+    const ped = await query(db, 'SELECT ID_CLIENTE FROM TB_PEDIDO_VENDA WHERE ID_PEDIDO = ?', [num(idPedido)]);
+    if (!ped.length) return null;
+    const itens = await itensDoPedidoLigado(db, idPedido);
+    const calc = calcular({ itens, desc_geral: 0, acres_geral: 0, frete: 0, deslocamento: 0 });
+    const idCliente = num(ped[0].ID_CLIENTE);
+    const cli = idCliente ? await lerCliente(db, idCliente) : null;
+    for (const l of ligadas) {
+      const idOs = num(l.ID_OS);
+      await withTransaction(db, async (tx) => {
+        await query(tx, 'DELETE FROM GESTOR_OS_ITEM WHERE ID_OS = ?', [idOs]);
+        for (const it of calc.itens) {
+          const idItem = await gerar(tx, 'GESTOR_GEN_OS_ITEM');
+          await query(tx, `
+            INSERT INTO GESTOR_OS_ITEM (
+              ID_ITEM, ID_OS, SEQ, ID_IDENTIFICADOR, DESCRICAO, TIPO, UNIDADE, QTD, VLR_UNIT,
+              DESC_ITEM, ACRES_ITEM, RATEIO_DESC, RATEIO_ACRES, TOTAL
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+            idItem, idOs, it.seq, it.id_identificador, it.descricao, it.tipo, it.unidade, it.qtd, it.vlr_unit,
+            it.desc_item, it.acres_item, it.rateio_desc, it.rateio_acres, it.total,
+          ]);
+        }
+        const sets = [
+          'TOTAL_PRODUTOS = ?', 'TOTAL_SERVICOS = ?', 'TOTAL = ?', `DT_ALTERACAO = ${sqlTimestamp()}`,
+        ];
+        const vals = [calc.totais.bruto_produtos, calc.totais.bruto_servicos, calc.totais.total];
+        if (cli && num(l.ID_CLIENTE) !== cli.id) {
+          sets.push('ID_CLIENTE = ?', 'CLI_NOME = ?', 'CLI_DOC = ?', 'CLI_FONE = ?', 'CLI_ENDERECO = ?', 'CLI_DADOS = ?');
+          vals.push(cli.id, txt(cli.nome, 100), txt(cli.documento, 20) || null, txt(cli.telefone, 30) || null, txt(cli.endereco, 250) || null, JSON.stringify(cli.dados || {}).slice(0, 6000));
+        }
+        vals.push(idOs);
+        await query(tx, `UPDATE GESTOR_OS SET ${sets.join(', ')} WHERE ID_OS = ?`, vals);
+        await historico(tx, idOs, { nome: 'Condicional' }, `Itens atualizados pelo condicional ${num(idPedido)}`);
+      });
+    }
+    return ligadas.map((l) => num(l.ID_OS));
+  });
+}
+
 async function lerOs(db, id) {
   const rows = await query(db, 'SELECT * FROM GESTOR_OS WHERE ID_OS = ?', [num(id)]);
   if (!rows.length) return null;
   const { funcs, porId } = await mapasApoio(db);
   const os = mapOs(rows[0], funcs, porId);
   os.itens = (await query(db, 'SELECT * FROM GESTOR_OS_ITEM WHERE ID_OS = ? ORDER BY SEQ, ID_ITEM', [os.id])).map(mapItem);
-  // Sincronizado com o condicional (ex.: DAVs do NEO): os itens moram no pedido; a O.S mostra os de lá.
-  if (!os.itens.length && os.id_pedido && lerSincronizarOsCond()) {
+  // Sincronizado: o condicional é a fonte dos itens. A alteração feita lá aparece nesta O.S.
+  if (os.id_pedido && lerSincronizarOsCond()) {
     os.itens = await itensDoPedidoLigado(db, os.id_pedido);
     os.itens_do_condicional = true;
   }
@@ -2655,6 +2716,7 @@ module.exports = {
   osDosPedidos,
   cancelarPeloCondicional,
   finalizarPeloCondicional,
+  espelharCondicionalNaOs,
   ICONES,
   CORES,
   listar,

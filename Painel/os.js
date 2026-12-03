@@ -305,7 +305,7 @@ const Servicos = (() => {
     const f = st.filtros;
     const opt = (v, t, atual) => `<option value="${esc(v)}" ${String(atual) === String(v) ? 'selected' : ''}>${esc(t)}</option>`;
     const filtros = `<div class="os-filtros">
-      <label class="os-busca">${ic('busca', 'p')}<input class="oc" type="search" data-os-f="q" value="${esc(f.q)}" placeholder="Número, cliente, equipamento, defeito, observação…" aria-label="Buscar O.S" /></label>
+      <label class="os-busca">${ic('busca', 'p')}<input class="oc" type="search" data-os-f="q" value="${esc(f.q)}" placeholder="Número da O.S ou do condicional, cliente, equipamento…" aria-label="Buscar O.S" /></label>
       <select class="oc" data-os-f="tecnico" aria-label="Técnico">${opt('', 'Técnico: todos', f.tecnico)}${d.tecnicos.map((t) => opt(t.id, t.nome, f.tecnico)).join('')}</select>
       <select class="oc" data-os-f="status" aria-label="Status">${opt('', 'Status: todos', f.status)}${ativos.map((s) => opt(s.id, s.descricao, f.status)).join('')}</select>
       <select class="oc" data-os-f="tipo" aria-label="Tipo">${opt('', 'Tipo: todos', f.tipo)}${opt('I', 'Interna', f.tipo)}${opt('E', 'Externa', f.tipo)}</select>
@@ -1591,7 +1591,7 @@ const Servicos = (() => {
         const pintar = () => {
           res.hidden = !itens.length && !busca.value.trim();
           res.innerHTML = itens.map((p, i) => `<button type="button" data-i="${i}" class="${i === sel ? 'sel' : ''}"><div><b style="font-weight:600">${esc(p.descricao)}</b>
-            <small>${[p.id_identificador, p.cod_barras, p.referencia ? `Ref. ${p.referencia}` : '', p.complemento, p.observacao, p.parecido ? 'parecido' : ''].filter(Boolean).map(esc).join(' · ')}</small></div>
+            <small>${[p.id_estoque || p.id_identificador, p.id_estoque && p.id_estoque !== p.id_identificador ? p.id_identificador : '', p.cod_barras, p.referencia ? `Ref. ${p.referencia}` : '', p.complemento, p.observacao, p.parecido ? 'parecido' : ''].filter(Boolean).map(esc).join(' · ')}</small></div>
             <div class="v">${money(p.prc_venda)}${servico ? '' : `<small class="${p.disponivel > 0 ? '' : 'sem'}">${p.disponivel > 0 ? `${qtdTxt(p.disponivel)} disponíveis` : 'sem estoque'}</small>`}</div></button>`).join('')
             || `<div class="os-legenda" style="padding:10px">Nenhum ${nomeTipo} encontrado.</div>`;
         };

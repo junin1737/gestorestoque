@@ -204,8 +204,8 @@ async function listarStatus(db) {
   }));
 }
 
-/** Número do condicional, nome ou apelido do cliente. Número curto também procura no nome. */
-function montarBuscaPedido(busca, temApelido) {
+/** Número do condicional, número da O.S ligada, nome ou apelido do cliente. */
+function montarBuscaPedido(busca, temApelido, temOs) {
   const termo = String(busca || '').trim();
   if (!termo) return null;
   const apelido = temApelido
@@ -214,9 +214,14 @@ function montarBuscaPedido(busca, temApelido) {
   const n = Number(termo);
   const idOk = /^\d+$/.test(termo) && Number.isSafeInteger(n) && n > 0 && n <= 2147483647;
   if (idOk) {
+    const os = temOs
+      ? ` OR EXISTS (SELECT 1 FROM GESTOR_OS OX WHERE OX.ID_PEDIDO = P.ID_PEDIDO AND OX.ID_OS = ?)`
+      : '';
     return {
-      where: [`(P.ID_PEDIDO = ? OR UPPER(COALESCE(CL.NOME, '')) CONTAINING UPPER(?)${apelido})`],
-      params: temApelido ? [n, termo, termo] : [n, termo],
+      where: [`(P.ID_PEDIDO = ?${os} OR UPPER(COALESCE(CL.NOME, '')) CONTAINING UPPER(?)${apelido})`],
+      params: temOs
+        ? (temApelido ? [n, n, termo, termo] : [n, n, termo])
+        : (temApelido ? [n, termo, termo] : [n, termo]),
     };
   }
   const partes = termo.split(/\s+/).map((p) => p.trim()).filter(Boolean);
@@ -266,7 +271,8 @@ async function listar(statusFiltro, busca) {
       where.push('P.ID_STATUS = ?');
       params.push(Number(filtro));
     }
-    const extra = montarBuscaPedido(busca, await tabelaApelido(db));
+    const temOs = (await query(db, `SELECT 1 AS OK FROM RDB$RELATIONS WHERE TRIM(RDB$RELATION_NAME) = 'GESTOR_OS'`)).length > 0;
+    const extra = montarBuscaPedido(busca, await tabelaApelido(db), temOs);
     if (extra) {
       where.push(...extra.where);
       params.push(...extra.params);
@@ -441,23 +447,25 @@ async function buscarPecas(q) {
     const t = activeTargets(appCfg)[0]?.tables;
     if (!t) return [];
     const soNumero = /^\d+$/.test(termo);
+    const temObs = await columnExists(db, t.estoque, 'OBSERVACAO');
+    const obsSql = `UPPER(CAST(SUBSTRING(E.OBSERVACAO FROM 1 FOR 1000) AS VARCHAR(1000))) CONTAINING UPPER(?)`;
     let where;
     let params;
     if (soNumero) {
       const n = Number(termo);
       const cabeInteiro = Number.isSafeInteger(n) && n <= 2147483647;
-      const longo = termo.length > 5;
       where = `(
         ${cabeInteiro ? 'I.ID_IDENTIFICADOR = ? OR E.ID_ESTOQUE = ? OR ' : ''}
         TRIM(CAST(P.COD_BARRA AS VARCHAR(60))) = ?
         OR TRIM(CAST(P.REFERENCIA AS VARCHAR(60))) = ?
-        ${longo ? `OR TRIM(CAST(P.COD_BARRA AS VARCHAR(60))) CONTAINING ?
-        OR TRIM(CAST(P.REFERENCIA AS VARCHAR(60))) CONTAINING ?` : ''}
+        OR TRIM(CAST(COALESCE(P.COD_BARRA, '') AS VARCHAR(60))) CONTAINING ?
+        OR TRIM(CAST(COALESCE(P.REFERENCIA, '') AS VARCHAR(60))) CONTAINING ?
+        ${temObs ? `OR ${obsSql}` : ''}
       )`;
       params = [];
       if (cabeInteiro) params.push(n, n);
-      params.push(termo, termo);
-      if (longo) params.push(termo, termo);
+      params.push(termo, termo, termo, termo);
+      if (temObs) params.push(termo);
     } else {
       const termos = termo.split(/\s+/).map((p) => p.trim()).filter((p) => p.length >= 2);
       const lista = termos.length ? termos : [termo];
@@ -465,8 +473,9 @@ async function buscarPecas(q) {
         UPPER(E.DESCRICAO) CONTAINING UPPER(?)
         OR UPPER(COALESCE(P.COD_BARRA, '')) CONTAINING UPPER(?)
         OR UPPER(COALESCE(P.REFERENCIA, '')) CONTAINING UPPER(?)
+        ${temObs ? `OR ${obsSql}` : ''}
       )`).join(' AND ');
-      params = lista.flatMap((p) => [p, p, p]);
+      params = lista.flatMap((p) => (temObs ? [p, p, p, p] : [p, p, p]));
     }
     const temReserv = await columnExists(db, t.produto, 'QTD_RESERV');
     const temTipo = await columnExists(db, t.estoque, 'ID_TIPOITEM');
@@ -482,7 +491,7 @@ async function buscarPecas(q) {
     }
     if (!aceita && temTipo) where = `(${where}) AND ${sqlTipo} <> '9'`;
     const ligaProd = aceita ? 'LEFT JOIN' : 'JOIN';
-    const rows = await query(db, `
+    const sqlLista = `
       SELECT FIRST 20 I.ID_IDENTIFICADOR, E.ID_ESTOQUE, E.DESCRICAO, E.PRC_VENDA,
              P.COD_BARRA, P.REFERENCIA, P.QTD_ATUAL${temReserv ? ', P.QTD_RESERV' : ''},
              ${temTipo ? `${sqlTipo} AS TIPO,` : ''}
@@ -492,8 +501,21 @@ async function buscarPecas(q) {
       ${ligaProd} ${t.produto} P ON P.ID_IDENTIFICADOR = I.ID_IDENTIFICADOR
       LEFT JOIN ${t.nivel1} N1 ON N1.ID_NIVEL1 = P.ID_NIVEL1
       LEFT JOIN ${t.nivel2} N2 ON N2.ID_NIVEL2 = P.ID_NIVEL2
-      WHERE (E.STATUS = 'A' OR E.STATUS IS NULL) AND ${where}
+      WHERE (E.STATUS = 'A' OR E.STATUS IS NULL) AND `;
+    let rows;
+    try {
+      rows = await query(db, `${sqlLista}(${where})
       ORDER BY I.ID_IDENTIFICADOR`, params);
+    } catch (err) {
+      if (!temObs) throw err;
+      const semObs = where.replace(/ OR UPPER\(CAST\(SUBSTRING\(E\.OBSERVACAO FROM 1 FOR 1000\) AS VARCHAR\(1000\)\)\) CONTAINING UPPER\(\?\)/g, '');
+      const paramsSem = soNumero
+        ? params.slice(0, -1)
+        : params.filter((_, i) => (i + 1) % 4 !== 0);
+      rows = await query(db, `${sqlLista}(${semObs})
+      ORDER BY I.ID_IDENTIFICADOR`, paramsSem);
+      console.warn('Busca do condicional sem a observação:', err.message);
+    }
     return rows.map((r) => ({
       id_identificador: num(r.ID_IDENTIFICADOR),
       id_estoque: num(r.ID_ESTOQUE),
@@ -1098,6 +1120,7 @@ async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, valid
     prc: num(it.prc_venda != null ? it.prc_venda : it.prc_unit),
     desconto: Math.max(0, num(it.desconto)),
     acrescimo: Math.max(0, num(it.acrescimo)),
+    servico: it.servico === true || it.servico === 1 || it.servico === 'S' || it.tipo === 'S',
   })).filter((it) => it.id > 0 && it.qtd > 0);
   if (!num(idCliente)) throw new Error('Selecione o cliente na lista.');
   if (!num(idFuncionario)) throw new Error('Informe o vendedor.');
@@ -1144,6 +1167,8 @@ async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, valid
         const exigeEstoque = Number(appCfg?.somente_com_estoque ?? loadAppConfig().somente_com_estoque) === 1;
         for (const [idProd, qtdPed] of (exigeEstoque ? pedidoPorId : [])) {
           if (await ehServicoNaBase(tx, t, idProd)) continue;
+          const marcadoServico = itensOk.some((it) => it.id === idProd && it.servico);
+          if (marcadoServico) continue;
           const prod = await query(tx, `
             SELECT FIRST 1 E.DESCRICAO, P.QTD_ATUAL ${temReserv ? ', P.QTD_RESERV' : ''}
             FROM ${t.produto} P
@@ -1161,12 +1186,20 @@ async function atualizar(idPedido, { idCliente, idFuncionario, obs, itens, valid
         }
         const mantidos = new Set();
         const gravarNovo = async (it) => {
-          const prod = await query(tx, `
+          let prod = await query(tx, `
             SELECT FIRST 1 E.PRC_CUSTO, P.COD_BARRA
             FROM ${t.produto} P
             JOIN ${t.identificador} I ON I.ID_IDENTIFICADOR = P.ID_IDENTIFICADOR
             JOIN ${t.estoque} E ON E.ID_ESTOQUE = I.ID_ESTOQUE
             WHERE P.ID_IDENTIFICADOR = ?`, [it.id]);
+          if (!prod.length && (it.servico || await ehServicoNaBase(tx, t, it.id))) {
+            prod = await query(tx, `
+              SELECT FIRST 1 CAST(0 AS NUMERIC(15,2)) AS PRC_CUSTO, CAST(NULL AS VARCHAR(20)) AS COD_BARRA
+              FROM ${t.identificador} I
+              JOIN ${t.estoque} E ON E.ID_ESTOQUE = I.ID_ESTOQUE
+              WHERE I.ID_IDENTIFICADOR = ?`, [it.id]);
+          }
+          if (!prod.length) throw new Error(`${it.servico ? 'Serviço' : 'Produto'} ${it.id} não encontrado.`);
           const prc = it.prc;
           const bruto = Math.round(it.qtd * prc * 100) / 100;
           const desc = Math.round(Math.min(it.desconto, bruto) * 100) / 100;
