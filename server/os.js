@@ -1757,7 +1757,8 @@ async function salvar(body, usuario, opcoes = {}) {
     const atual = id ? await lerOs(db, id) : null;
     if (id && !atual) throw new Error('O.S não encontrada.');
     if (atual?.cancelada) throw new Error('O.S cancelada não pode ser editada.');
-    // Importada na venda: cabeçalho e cancelamento continuam travados, mas produto e serviço ainda entram na O.S.
+    // Importada na venda: cancelamento e totais continuam travados; cliente ainda pode ser trocado
+    // (ex.: de "À vista" para o cliente real) e produto/serviço ainda entram na O.S. A venda já feita não muda.
     const importada = !!atual?.importada;
     if (atual && opcoes.versaoBase && !opcoes.forcar && atual.versao !== num(opcoes.versaoBase)) {
       const err = new Error(`A O.S ${id} foi alterada no servidor depois da cópia da contingência.`);
@@ -1878,6 +1879,11 @@ async function salvar(body, usuario, opcoes = {}) {
           txt(cli.nome, 100), txt(cli.documento, 20) || null, txt(cli.telefone, 30) || null, txt(cli.endereco, 250) || null,
           JSON.stringify(cli.dados).slice(0, 6000), codigo,
         ]);
+        if (importada && atual) {
+          const de = txt(atual.cliente?.nome) || `cód. ${atual.id_cliente}`;
+          const para = txt(cli.nome) || `cód. ${cli.id}`;
+          await historico(tx, codigo, usuario, `Cliente alterado depois da venda importada: ${de} → ${para}. A venda já feita não muda.`);
+        }
       }
       if (!enviada && !sincronizada) {
         await query(tx, 'DELETE FROM GESTOR_OS_ITEM WHERE ID_OS = ?', [codigo]);
