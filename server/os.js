@@ -1250,8 +1250,8 @@ function lerAceitaServico() {
 /**
  * "Sincronizar O.S + Condicional": a O.S e o pedido ligado aparecem nas duas telas, o condicional
  * mostra defeito/solução/equipamento da O.S e o status anda junto
- * (reprovado ⇄ cancelada, finalizado na venda → coluna Finalizada,
- * coluna Finalizada → condicional finalizado).
+ * (reprovado ⇄ cancelada, venda com nota → coluna Finalizada).
+ * Finalizado sem nota volta para Reservado: a venda gerencial só importa pedido que reserva.
  * Desligado, continuam separados: o pedido da O.S não aparece no Condicional.
  */
 function lerSincronizarOsCond() {
@@ -1376,33 +1376,77 @@ async function finalizarPeloCondicional(idPedido, usuario) {
   });
 }
 
-/** O card foi para Finalizada: o condicional ligado fica com a situação Finalizado do Clipp. */
-async function finalizarCondicionalPelaOs(db, idPedido) {
+async function pedidoTemNota(db, idPedido) {
+  if (!hasTable('TB_PED_VENDA_NFVENDA') || !hasTable('TB_PED_VENDA_ITEM')) return false;
+  const nota = await query(db, `
+    SELECT FIRST 1 1 AS X
+    FROM TB_PED_VENDA_ITEM I
+    JOIN TB_PED_VENDA_NFVENDA N ON N.ID_ITEMPED = I.ID_ITEMPED
+    WHERE I.ID_PEDIDO = ?`, [num(idPedido)]);
+  return nota.length > 0;
+}
+
+/**
+ * A venda gerencial só lista pedido em situação que reserva (Reservado).
+ * Finalizado sem nota não é venda: o Clipp não importa. Volta para Reservado.
+ */
+async function prepararPedidoParaGerencial(db, idPedido) {
   if (!lerSincronizarOsCond() || !num(idPedido)) return false;
   if (!hasTable('TB_PEDIDO_VENDA') || !hasTable('TB_PED_VENDA_STATUS')) return false;
+  if (await pedidoTemNota(db, idPedido)) return false;
   const atual = await query(db, `
-    SELECT UPPER(COALESCE(S.DESCRICAO, '')) AS DESCRICAO
+    SELECT UPPER(COALESCE(S.DESCRICAO, '')) AS DESCRICAO, TRIM(S.RESERVA) AS RESERVA
     FROM TB_PEDIDO_VENDA P
     LEFT JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
     WHERE P.ID_PEDIDO = ?`, [num(idPedido)]);
   if (!atual.length) return false;
   const desc = String(atual[0].DESCRICAO || '');
-  if (desc.includes('REPROV') || desc.includes('FINAL')) return false;
+  if (desc.includes('REPROV')) return false;
+  if (String(atual[0].RESERVA || '').toUpperCase() === 'S') return false;
   const dest = await query(db, `
     SELECT FIRST 1 ID_STATUS
     FROM TB_PED_VENDA_STATUS
-    WHERE COALESCE(STATUS, 'A') = 'A'
-      AND UPPER(COALESCE(DESCRICAO, '')) CONTAINING 'FINAL'
-      AND UPPER(COALESCE(DESCRICAO, '')) NOT CONTAINING 'REPROV'
+    WHERE TRIM(RESERVA) = 'S' AND COALESCE(STATUS, 'A') = 'A'
     ORDER BY ID_STATUS`);
   if (!dest.length) return false;
-  await query(db, `UPDATE TB_PEDIDO_VENDA SET ID_STATUS = ? WHERE ID_PEDIDO = ?`, [num(dest[0].ID_STATUS), num(idPedido)]);
+  await query(db, `UPDATE TB_PEDIDO_VENDA SET ID_STATUS = ?, UPDATED_INTEGRADORA = ${sqlTimestamp()} WHERE ID_PEDIDO = ?`, [
+    num(dest[0].ID_STATUS), num(idPedido),
+  ]);
   return true;
+}
+
+/** Pedido marcado Finalizado sem nota ligada à O.S: libera de novo para a venda gerencial. */
+async function liberarFinalizadosSemVenda(db) {
+  if (!lerSincronizarOsCond() || !hasTable('TB_PEDIDO_VENDA') || !hasTable('TB_PED_VENDA_STATUS')) return;
+  const semNota = hasTable('TB_PED_VENDA_NFVENDA') && hasTable('TB_PED_VENDA_ITEM')
+    ? `AND NOT EXISTS (
+        SELECT 1 FROM TB_PED_VENDA_ITEM I
+        JOIN TB_PED_VENDA_NFVENDA N ON N.ID_ITEMPED = I.ID_ITEMPED
+        WHERE I.ID_PEDIDO = O.ID_PEDIDO)`
+    : '';
+  const rows = await query(db, `
+    SELECT O.ID_OS, O.ID_PEDIDO
+    FROM GESTOR_OS O
+    JOIN TB_PEDIDO_VENDA P ON P.ID_PEDIDO = O.ID_PEDIDO
+    JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
+    WHERE COALESCE(O.CANCELADA, 'N') <> 'S'
+      AND UPPER(COALESCE(S.DESCRICAO, '')) CONTAINING 'FINAL'
+      AND UPPER(COALESCE(S.DESCRICAO, '')) NOT CONTAINING 'REPROV'
+      ${semNota}`);
+  for (const r of rows) {
+    if (!(await prepararPedidoParaGerencial(db, num(r.ID_PEDIDO)))) continue;
+    try {
+      await historico(db, num(r.ID_OS), { nome: 'Condicional' }, `Pedido ${num(r.ID_PEDIDO)} voltou para Reservado. A venda gerencial pode importar.`);
+    } catch (err) {
+      console.warn('Histórico ao liberar pedido:', err.message);
+    }
+  }
 }
 
 /** O.S que ficaram para trás depois que o condicional virou venda (status Finalizado ou nota). */
 async function alinharOsCondicionalFinalizado(db) {
   if (!lerSincronizarOsCond() || !hasTable('TB_PEDIDO_VENDA') || !hasTable('TB_PED_VENDA_STATUS')) return;
+  await liberarFinalizadosSemVenda(db);
   const nota = hasTable('TB_PED_VENDA_NFVENDA') && hasTable('TB_PED_VENDA_ITEM')
     ? `OR EXISTS (
         SELECT 1 FROM TB_PED_VENDA_ITEM I
@@ -2371,8 +2415,8 @@ async function mudarStatus(id, idStatus, usuario, extra) {
           ${novo.final && !os.entrega ? `, DT_ENTREGA = ${sqlTimestamp()}` : ''}
         WHERE ID_OS = ?`, [novo.id, num(ordem[0]?.O) || 1, os.id]);
       await historico(tx, os.id, usuario, `Status: ${os.status?.descricao || '—'} → ${novo.descricao}`, os.id_status, novo.id);
-      if (chaveEtapa(novo.descricao) === 'finalizada' && os.id_pedido && await finalizarCondicionalPelaOs(tx, os.id_pedido)) {
-        await historico(tx, os.id, usuario, `Condicional ${os.id_pedido} marcado como finalizado`);
+      if (chaveEtapa(novo.descricao) === 'finalizada' && os.id_pedido && await prepararPedidoParaGerencial(tx, os.id_pedido)) {
+        await historico(tx, os.id, usuario, `Pedido ${os.id_pedido} em Reservado para a venda gerencial importar`);
       }
       if (naEmpresa) {
         if (!quemTrouxe) throw new Error('Informe quem trouxe o equipamento.');
