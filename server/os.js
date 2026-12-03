@@ -1878,6 +1878,13 @@ async function salvar(body, usuario, opcoes = {}) {
           txt(cli.nome, 100), txt(cli.documento, 20) || null, txt(cli.telefone, 30) || null, txt(cli.endereco, 250) || null,
           JSON.stringify(cli.dados).slice(0, 6000), codigo,
         ]);
+        if (atual && atual.id_cliente !== entrada.id_cliente) {
+          const de = txt(atual.cliente?.nome, 80) || '—';
+          const para = txt(cli.nome, 80) || '—';
+          await historico(tx, codigo, usuario, importada
+            ? `Cliente da O.S alterado de ${de} para ${para}. A venda já feita não muda.`
+            : `Cliente alterado de ${de} para ${para}`);
+        }
       }
       if (!enviada && !sincronizada) {
         await query(tx, 'DELETE FROM GESTOR_OS_ITEM WHERE ID_OS = ?', [codigo]);

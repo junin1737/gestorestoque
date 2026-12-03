@@ -832,11 +832,12 @@ const Servicos = (() => {
       ${tipoEtapa(s) === 'entregando' ? `<div class="os-campo" style="margin-top:12px"><label>Quem vai entregar</label><div class="os-linha" style="align-items:stretch"><input class="oc" value="${esc(o.entregador || 'Ninguém definido')}" disabled /><button type="button" class="ob" data-os-trocar-entrega ${o.cancelada ? 'disabled' : ''}>Trocar e avisar</button></div><p class="os-legenda" style="margin:6px 0 0">Se outro colaborador for levar, troque aqui. Ele recebe o aviso no WhatsApp. Vale mesmo com a venda já na gerencial.</p></div>` : ''}
       </div></section>`;
     const c = o.cliente || {};
-    const cli = `<section class="os-grupo"><header><h2>Cliente</h2><span class="os-esp"></span>${tr ? '' : `<button type="button" class="ob sm" data-os-cadcli>${ic('mais', 'p')}Cadastrar cliente</button>`}</header>
+    const clienteTravado = !!o.cancelada || (tr && !o.importada);
+    const cli = `<section class="os-grupo"><header><h2>Cliente</h2><span class="os-esp"></span>${clienteTravado ? '' : `<button type="button" class="ob sm" data-os-cadcli>${ic('mais', 'p')}Cadastrar cliente</button>`}</header>
       <div class="corpo">
         <div style="display:grid;grid-template-columns:110px minmax(0,1fr) 200px;gap:12px" class="os-cli-grade">
-          <div class="os-campo"><label for="os-cli-cod">Código</label><input class="oc" id="os-cli-cod" inputmode="numeric" value="${esc(o.id_cliente || '')}" ${tr ? 'disabled' : ''} /></div>
-          <div class="os-campo os-combo"><label for="os-cli-nome">Nome</label><input class="oc" id="os-cli-nome" autocomplete="off" placeholder="Digite o nome, CPF ou CNPJ" value="${esc(c.nome || '')}" ${tr ? 'disabled' : ''} /><div class="os-combo-lista" id="os-cli-lista" hidden></div></div>
+          <div class="os-campo"><label for="os-cli-cod">Código</label><input class="oc" id="os-cli-cod" inputmode="numeric" value="${esc(o.id_cliente || '')}" ${clienteTravado ? 'disabled' : ''} /></div>
+          <div class="os-campo os-combo"><label for="os-cli-nome">Nome</label><input class="oc" id="os-cli-nome" autocomplete="off" placeholder="Digite o nome, CPF ou CNPJ" value="${esc(c.nome || '')}" ${clienteTravado ? 'disabled' : ''} /><div class="os-combo-lista" id="os-cli-lista" hidden></div></div>
           <div class="os-campo"><span>CPF/CNPJ</span><input class="oc" value="${esc(c.documento || '')}" disabled /></div>
         </div>
         ${c.nome ? `<div class="os-legenda">${[fmtFone(c.telefone), c.endereco].filter(Boolean).map(esc).join(' · ') || 'Sem telefone e endereço no cadastro'}</div>` : ''}
@@ -861,7 +862,7 @@ const Servicos = (() => {
     raizEl().innerHTML = `<div class="os">
       <div class="os-topo"><button type="button" class="ob ghost" data-os-voltar>${ic('esq', 'p')}Quadro</button><span class="os-esp"></span>
         ${o.cancelada ? `<span class="os-cancelada-tag">${ic('x', 'p')}Cancelada</span>` : ''}
-        ${o.importada ? `<span class="os-travada">${ic('cadeado', 'p')}Importada na venda. Produto e serviço ainda podem ser incluídos. A venda já feita não muda.</span>` : (o.condicional ? `<span class="os-travada">${ic('venda', 'p')}Ligada ao condicional ${o.condicional} · os itens são alterados lá</span>` : (tr ? `<span class="os-travada">${ic('venda', 'p')}Na venda gerencial · pedido ${o.id_pedido}</span>` : ''))}</div>
+        ${o.importada ? `<span class="os-travada">${ic('cadeado', 'p')}Importada na venda. O cliente desta O.S pode ser trocado. Produto e serviço ainda podem ser incluídos. A venda já feita não muda.</span>` : (o.condicional ? `<span class="os-travada">${ic('venda', 'p')}Ligada ao condicional ${o.condicional} · os itens são alterados lá</span>` : (tr ? `<span class="os-travada">${ic('venda', 'p')}Na venda gerencial · pedido ${o.id_pedido}</span>` : ''))}</div>
       <div class="os-edit"><div>${cab}${cli}${eq}<section class="os-grupo" id="os-itens"></section><section class="os-grupo" id="os-totais"></section></div>
       <aside class="os-lateral" style="display:grid;gap:14px" id="os-lateral"></aside></div></div>`;
     renderItens();
@@ -1168,7 +1169,7 @@ const Servicos = (() => {
       $$('input, textarea, select, button', r).forEach((el) => {
         if (el.matches('[data-os-voltar], [data-os-imprimir], [data-os-hist], [data-os-whats], [data-fechar], [data-os-trocar-entrega]')) return;
         if (st.os.importada && el.id === 'os-status') return;
-        if (st.os.importada && !st.os.cancelada && el.matches('[data-os-item-inc], [data-os-item-alt], [data-os-item-exc], [data-aba], [data-os-gravar]')) return;
+        if (st.os.importada && !st.os.cancelada && el.matches('#os-cli-cod, #os-cli-nome, [data-os-cadcli], [data-os-item-inc], [data-os-item-alt], [data-os-item-exc], [data-aba], [data-os-gravar]')) return;
         el.disabled = true;
       });
     }
