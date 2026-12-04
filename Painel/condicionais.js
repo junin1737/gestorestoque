@@ -1095,29 +1095,58 @@ const Condicionais = (() => {
     });
     $('#cond-salvar')?.addEventListener('click', async () => {
       const msg = $('#cond-form-msg');
+      const btn = $('#cond-salvar');
+      const avisar = (texto) => {
+        if (msg) msg.textContent = texto;
+        msg?.scrollIntoView?.({ block: 'nearest' });
+      };
+      if (btn?.dataset.ocupado === '1') return;
       if (validadeObrigatoria && !$('#cond-validade')?.value) {
-        if (msg) msg.textContent = 'Informe a validade.';
+        avisar('Informe a validade.');
+        $('#cond-validade')?.focus();
+        return;
+      }
+      if (!clienteId) {
+        avisar('Selecione o cliente na lista.');
+        $('#cond-cliente')?.focus();
         return;
       }
       const idStatus = String($('#cond-lanc-status')?.value || '');
       const caminho = editandoId ? `/condicionais/${encodeURIComponent(editandoId)}` : '/condicionais';
-      const res = await api(caminho, {
-        method: 'POST',
-        body: {
-          id_cliente: clienteId,
-          id_funcionario: Number($('#cond-vendedor')?.value || 0),
-          obs: $('#cond-obs')?.value || '',
-          validade: $('#cond-validade')?.value || '',
-          id_status: Number(idStatus || 0),
-          id_parcela: Number($('#cond-pagamento')?.value || 0),
-          frete: totaisCabeca().frete,
-          desconto: totaisCabeca().desconto,
-          acrescimo: totaisCabeca().acrescimo,
-          itens: itensNovos,
-        },
-      });
-      if (!res.ok) {
-        if (msg) msg.textContent = res.error || 'Não foi possível lançar.';
+      const rotuloBtn = btn?.textContent || '';
+      if (btn) {
+        btn.dataset.ocupado = '1';
+        btn.disabled = true;
+        btn.textContent = 'Salvando…';
+      }
+      if (msg) msg.textContent = '';
+      let res;
+      try {
+        res = await api(caminho, {
+          method: 'POST',
+          body: {
+            id_cliente: clienteId,
+            id_funcionario: Number($('#cond-vendedor')?.value || 0),
+            obs: $('#cond-obs')?.value || '',
+            validade: $('#cond-validade')?.value || '',
+            id_status: Number(idStatus || 0),
+            id_parcela: Number($('#cond-pagamento')?.value || 0) || 1,
+            frete: totaisCabeca().frete,
+            desconto: totaisCabeca().desconto,
+            acrescimo: totaisCabeca().acrescimo,
+            itens: itensNovos,
+          },
+        });
+      } finally {
+        if (btn) {
+          btn.dataset.ocupado = '';
+          btn.disabled = false;
+          btn.textContent = rotuloBtn;
+        }
+      }
+      if (!res?.ok) {
+        avisar(res?.error || 'Não foi possível salvar.');
+        if (/pagamento/i.test(res?.error || '')) $('#cond-pagamento')?.focus();
         return;
       }
       const aviso = $('#cond-aviso');

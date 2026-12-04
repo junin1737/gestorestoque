@@ -1665,6 +1665,7 @@ function lista(v) {
 async function listar(filtros = {}) {
   return comBase(async (db) => {
     await alinharOsCondicionalFinalizado(db);
+    try { await garantirOsImportadas(db); } catch (err) { console.warn('O.S dos condicionais importados:', err.message); }
     const { funcs, statuses, porId } = await mapasApoio(db);
     const where = [];
     const params = [];
@@ -1863,13 +1864,125 @@ async function itensDoPedidoLigado(db, idPedido) {
   }));
 }
 
+function lerTextoNeo(obs) {
+  const bruto = String(obs || '').replace(/\r/g, '');
+  const linhas = bruto.split('\n').map((l) => l.trim()).filter(Boolean);
+  const corpo = linhas.find((l) => !l.startsWith('[') && !/^defeito /i.test(l) && !/^etapa /i.test(l) && !/^forma de pagamento/i.test(l)) || '';
+  const pedacos = corpo.split(/\s*\/\s*/);
+  const pessoa = (pedacos[0] || '').split(/\s+-\s+/)[0].trim();
+  const equipamento = pedacos.length > 1 ? pedacos.slice(1).join(' / ').trim() : '';
+  const mDef = bruto.match(/Defeito reclamado:\s*([^\n]+)/i);
+  return {
+    pessoa: txt(pessoa, 100),
+    equipamento: txt(equipamento, 300) || 'Ver observação do condicional',
+    defeito: txt(mDef ? mDef[1] : '', 2000) || txt(bruto.replace(/\s+/g, ' '), 2000) || 'Importado do condicional',
+    obs: texto(bruto, 1000),
+    finalNeo: /Etapa no NEO:\s*Finaliz/i.test(bruto),
+  };
+}
+
+/** Condicional importado do NEO sem cartão: cria a O.S ligada ao mesmo pedido. */
+async function garantirOsDoPedido(db, idPedido, opcoes = {}) {
+  if (!lerSincronizarOsCond() || !num(idPedido) || !hasTable('TB_PEDIDO_VENDA')) return null;
+  const ja = await query(db, 'SELECT FIRST 1 ID_OS FROM GESTOR_OS WHERE ID_PEDIDO = ?', [num(idPedido)]);
+  if (ja.length) return num(ja[0].ID_OS);
+  let ped;
+  try {
+    ped = await query(db, `
+      SELECT P.ID_PEDIDO, P.ID_CLIENTE, UPPER(COALESCE(S.DESCRICAO, '')) AS ST,
+             CAST(SUBSTRING(P.OBSERVACAO FROM 1 FOR 4000) AS VARCHAR(4000)) AS OBS
+      FROM TB_PEDIDO_VENDA P
+      LEFT JOIN TB_PED_VENDA_STATUS S ON S.ID_STATUS = P.ID_STATUS
+      WHERE P.ID_PEDIDO = ?`, [num(idPedido)]);
+  } catch (err) {
+    console.warn('Leitura do condicional para a O.S:', err.message);
+    return null;
+  }
+  if (!ped.length) return null;
+  const obsBruta = String(ped[0].OBS || '');
+  if (opcoes.soNeo && !/NEO\s*DAV/i.test(obsBruta)) return null;
+  const neo = lerTextoNeo(obsBruta);
+  const statuses = await lerStatus(db);
+  const porId = new Map(statuses.map((s) => [s.id, s]));
+  const aberta = statusDaEtapa(porId, 'aberta') || statuses.find((s) => s.ativo && !s.final);
+  const finalizada = statusDaEtapa(porId, 'finalizada') || aberta;
+  if (!aberta) return null;
+  const situacao = String(ped[0].ST || '');
+  const reprovada = situacao.includes('REPROV');
+  const idStatus = (reprovada || situacao.includes('FINAL') || neo.finalNeo) ? (finalizada?.id || aberta.id) : aberta.id;
+  const idCliente = num(ped[0].ID_CLIENTE);
+  const cli = idCliente ? await lerCliente(db, idCliente) : null;
+  const nomeVista = /^a\s*vista$/i.test(cli?.nome || '');
+  const nomeCard = (nomeVista && neo.pessoa) ? neo.pessoa : (cli?.nome || neo.pessoa || 'Cliente');
+  const itens = await itensDoPedidoLigado(db, idPedido);
+  const calc = calcular({ itens, desc_geral: 0, acres_geral: 0, frete: 0, deslocamento: 0 });
+  const perfil = perfilServicos().perfil || null;
+  return withTransaction(db, async (tx) => {
+    const codigo = await gerar(tx, 'GESTOR_GEN_OS');
+    const ordem = await query(tx, 'SELECT COALESCE(MAX(ORDEM), 0) + 1 AS O FROM GESTOR_OS WHERE ID_STATUS = ?', [idStatus]);
+    await query(tx, `
+      INSERT INTO GESTOR_OS (
+        ID_OS, DT_EMISSAO, TIPO, MODALIDADE, ID_STATUS, QUEM_TROUXE, EQUIPAMENTO, DEFEITO, OBS,
+        ID_CLIENTE, CLI_NOME, CLI_DOC, CLI_FONE, CLI_ENDERECO, CLI_DADOS,
+        DESC_GERAL, ACRES_GERAL, FRETE, DESLOCAMENTO, TOTAL_PRODUTOS, TOTAL_SERVICOS, TOTAL,
+        CANCELADA, ID_PEDIDO, ORDEM, PERFIL, ORIGEM, USUARIO, DT_ALTERACAO
+      ) VALUES (?, ${sqlTimestamp()}, 'I', 'P', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, 'S', ?, ${sqlTimestamp()})`, [
+      codigo, idStatus, neo.pessoa || null, neo.equipamento, neo.defeito, neo.obs || null,
+      idCliente || null, txt(nomeCard, 100), txt(cli?.documento, 20) || null, txt(cli?.telefone, 30) || null,
+      txt(cli?.endereco, 250) || null, cli ? JSON.stringify(cli.dados || {}).slice(0, 6000) : null,
+      calc.totais.bruto_produtos, calc.totais.bruto_servicos, calc.totais.total,
+      reprovada ? 'S' : 'N', num(idPedido), num(ordem[0]?.O) || 1, perfil, 'Condicional',
+    ]);
+    for (const it of calc.itens) {
+      const idItem = await gerar(tx, 'GESTOR_GEN_OS_ITEM');
+      await query(tx, `
+        INSERT INTO GESTOR_OS_ITEM (
+          ID_ITEM, ID_OS, SEQ, ID_IDENTIFICADOR, DESCRICAO, TIPO, UNIDADE, QTD, VLR_UNIT,
+          DESC_ITEM, ACRES_ITEM, RATEIO_DESC, RATEIO_ACRES, TOTAL
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+        idItem, codigo, it.seq, it.id_identificador, txt(it.descricao, 200), it.tipo, txt(it.unidade, 6) || 'UN', it.qtd, it.vlr_unit,
+        it.desc_item, it.acres_item, it.rateio_desc, it.rateio_acres, it.total,
+      ]);
+    }
+    await historico(tx, codigo, { nome: 'Condicional' }, `O.S criada a partir do condicional ${num(idPedido)} para aparecer no quadro`, null, idStatus);
+    return codigo;
+  });
+}
+
+/** Abre o quadro: os condicionais do NEO que ainda não têm cartão passam a ter. */
+async function garantirOsImportadas(db) {
+  if (!lerSincronizarOsCond() || !hasTable('TB_PEDIDO_VENDA')) return;
+  let rows = [];
+  try {
+    rows = await query(db, `
+      SELECT FIRST 40 P.ID_PEDIDO
+      FROM TB_PEDIDO_VENDA P
+      WHERE UPPER(CAST(SUBSTRING(P.OBSERVACAO FROM 1 FOR 80) AS VARCHAR(80))) CONTAINING 'NEO DAV'
+        AND NOT EXISTS (SELECT 1 FROM GESTOR_OS O WHERE O.ID_PEDIDO = P.ID_PEDIDO)`);
+  } catch (err) {
+    console.warn('Busca dos condicionais NEO sem O.S:', err.message);
+    return;
+  }
+  for (const r of rows) {
+    try { await garantirOsDoPedido(db, r.ID_PEDIDO, { soNeo: true }); }
+    catch (err) { console.warn(`O.S do condicional ${r.ID_PEDIDO}:`, err.message); }
+  }
+}
+
 /** O condicional gravou: a O.S ligada fica com os mesmos itens, totais, cliente e observação. */
 async function espelharCondicionalNaOs(idPedido) {
   if (!lerSincronizarOsCond() || !num(idPedido)) return null;
   return comBase(async (db) => {
-    const ligadas = await query(db, `
+    let ligadas = await query(db, `
       SELECT ID_OS, ID_CLIENTE FROM GESTOR_OS
       WHERE ID_PEDIDO = ? AND COALESCE(CANCELADA, 'N') <> 'S'`, [num(idPedido)]);
+    if (!ligadas.length) {
+      try { await garantirOsDoPedido(db, num(idPedido)); }
+      catch (err) { console.warn('O.S ao salvar o condicional:', err.message); }
+      ligadas = await query(db, `
+        SELECT ID_OS, ID_CLIENTE FROM GESTOR_OS
+        WHERE ID_PEDIDO = ? AND COALESCE(CANCELADA, 'N') <> 'S'`, [num(idPedido)]);
+    }
     if (!ligadas.length) return null;
     let ped;
     try {
