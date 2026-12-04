@@ -728,6 +728,10 @@ async function resumo(id, { servicos = false } = {}) {
     const semGrConvertida = hasTable('TB_GR_CONVERTIDO')
       ? `AND NOT (UPPER(TRIM(N.NF_MODELO)) = 'GR' AND EXISTS (SELECT 1 FROM TB_GR_CONVERTIDO G WHERE G.ID_NFVENDA = N.ID_NFVENDA))`
       : '';
+    // GR convertida em fiscal noutro dia: a nota pega a data da conversão; a venda fica na data original.
+    const dataVenda = hasTable('TB_GR_CONVERTIDO')
+      ? 'COALESCE((SELECT FIRST 1 G.DT_EMISSAO FROM TB_GR_CONVERTIDO G WHERE G.ID_NFVENDA = N.ID_NFVENDA), N.DT_EMISSAO)'
+      : 'N.DT_EMISSAO';
 
     if (hasTable('TB_NFVENDA') && hasTable('TB_NFV_ITEM')) {
       await tentar(async () => {
@@ -736,20 +740,20 @@ async function resumo(id, { servicos = false } = {}) {
           FROM TB_NFVENDA N
           JOIN TB_NFV_ITEM I ON I.ID_NFVENDA = N.ID_NFVENDA
           WHERE N.ID_CLIENTE = ? AND N.STATUS = 'E'
-            AND N.DT_EMISSAO >= DATEADD(-12 MONTH TO CURRENT_DATE)
+            AND ${dataVenda} >= DATEADD(-12 MONTH TO CURRENT_DATE)
             ${semGrConvertida}`, [codigo]);
         out.compras_12m = { valor: reais(rows[0]?.VALOR), vendas: Number(rows[0]?.VENDAS) || 0 };
       });
       await tentar(async () => {
         const rows = await query(db, `
-          SELECT FIRST 8 N.ID_NFVENDA, N.DT_EMISSAO, TRIM(N.NF_MODELO) AS MODELO, N.NF_NUMERO,
+          SELECT FIRST 8 N.ID_NFVENDA, ${dataVenda} AS DT_EMISSAO, TRIM(N.NF_MODELO) AS MODELO, N.NF_NUMERO,
                  COUNT(*) AS ITENS, SUM(${SQL_VALOR_ITEM}) AS VALOR
           FROM TB_NFVENDA N
           JOIN TB_NFV_ITEM I ON I.ID_NFVENDA = N.ID_NFVENDA
           WHERE N.ID_CLIENTE = ? AND N.STATUS = 'E'
             ${semGrConvertida}
-          GROUP BY N.ID_NFVENDA, N.DT_EMISSAO, N.NF_MODELO, N.NF_NUMERO
-          ORDER BY N.DT_EMISSAO DESC, N.ID_NFVENDA DESC`, [codigo]);
+          GROUP BY 1, 2, 3, 4
+          ORDER BY 2 DESC, 1 DESC`, [codigo]);
         out.vendas = rows.map((r) => ({
           id: Number(r.ID_NFVENDA),
           data: dataCampo(r.DT_EMISSAO),

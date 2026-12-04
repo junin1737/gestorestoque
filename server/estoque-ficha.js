@@ -139,7 +139,7 @@ async function ler(db, t, idIdentificador) {
         FROM TB_NFV_ITEM I
         JOIN TB_NFVENDA N ON N.ID_NFVENDA = I.ID_NFVENDA
         WHERE I.ID_IDENTIFICADOR = ? AND N.STATUS = 'E'
-          AND N.DT_EMISSAO >= DATEADD(-90 DAY TO CURRENT_DATE)
+          AND ${hasTable('TB_GR_CONVERTIDO') ? 'COALESCE((SELECT FIRST 1 G.DT_EMISSAO FROM TB_GR_CONVERTIDO G WHERE G.ID_NFVENDA = N.ID_NFVENDA), N.DT_EMISSAO)' : 'N.DT_EMISSAO'} >= DATEADD(-90 DAY TO CURRENT_DATE)
           ${semGr}`, [idIdentificador]);
       out.vendido_90 = { qtd: num(v[0]?.QTD), valor: Math.round(num(v[0]?.VALOR) * 100) / 100 };
     } catch (err) {

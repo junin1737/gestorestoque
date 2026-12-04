@@ -1,7 +1,7 @@
 'use strict';
 
 const Firebird = require('node-firebird');
-const { query, buildFbOptions, detach } = require('./db');
+const { query, buildFbOptions, detach, hasTable } = require('./db');
 const { lerUsaManage, loadAppConfig } = require('./config');
 
 /**
@@ -17,7 +17,9 @@ const { lerUsaManage, loadAppConfig } = require('./config');
  * - Venda Manage: TB_NFVENDA_2 + TB_NFV_ITEM_2. Serviço: TB_NFVENDA_3 + TB_NFV_ITEM_3.
  * - Compra: TB_NFCOMPRA + TB_NFC_ITEM. Manage: TB_NFCOMPRA_2 + TB_NFC_ITEM_2. Data: DT_ENTRADA.
  * - Nota válida: STATUS = 'E'. Cancelada = 'C'. Demais status (A, X) ficam de fora.
- * - GR convertida: TB_GR_CONVERTIDO.ID_NFVENDA. A conversão substitui a gerencial: some na aba NFe+NFCe e sai da primeira aba.
+ * - GR convertida: a conversão muda a própria linha (NF_MODELO GR -> 65/55) e põe em DT_EMISSAO a data da conversão.
+ *   TB_GR_CONVERTIDO (ID_NFVENDA, DT_EMISSAO) guarda a data original da GR: nos perfis de gestão a venda fica nessa data
+ *   (não muda de dia/mês ao converter); nos perfis fiscais (contador, MT Entradas) vale a data da nota.
  * - NCM e tipo vêm do cadastro (TB_EST_PRODUTO.COD_NCM, TB_ESTOQUE.ID_TIPOITEM). A base não tem descrição de NCM.
  * - Grupo: TB_ESTOQUE.ID_GRUPO + TB_EST_GRUPO. No Manage, identificador/estoque/produto são *_2; o grupo é compartilhado.
  * - Forma de pagamento: detalhe em TB_NFVENDA_FMAPAGTO_NFCE + TB_FORMA_PAGTO_NFCE; senão TB_NFVENDA.ID_FMAPGTO + TB_FORMA_PAGTO_SIS.
@@ -262,8 +264,18 @@ function sqlClassificacao(fonte, filtros, sempre) {
   return { join, where: extra.length ? ` AND ${extra.join(' AND ')}` : '' };
 }
 
+/** Data da venda: GR convertida em fiscal noutro dia fica na data original (TB_GR_CONVERTIDO), salvo nos perfis fiscais. */
+function sqlDataVenda(fonte, filtros) {
+  if (fonte?.manage || filtros?.dataFiscal || !hasTable('TB_GR_CONVERTIDO')) return 'N.DT_EMISSAO';
+  return 'COALESCE((SELECT FIRST 1 G.DT_EMISSAO FROM TB_GR_CONVERTIDO G WHERE G.ID_NFVENDA = N.ID_NFVENDA), N.DT_EMISSAO)';
+}
+
+function colunaData(tipo, fonte, filtros) {
+  return tipo === 'compra' ? 'N.DT_ENTRADA' : sqlDataVenda(fonte, filtros);
+}
+
 function predNota(tipo, filtros, fonte) {
-  const dataCol = tipo === 'compra' ? 'N.DT_ENTRADA' : 'N.DT_EMISSAO';
+  const dataCol = colunaData(tipo, fonte, filtros);
   const modelos = tipo === 'compra' ? filtros.modelosCompra : filtros.modelosVenda;
   const partes = [
     `N.STATUS = 'E'`,
@@ -569,16 +581,15 @@ async function porDia(db, usaManage, filtros) {
   }
   async function acumular(fonte, tipo, modo, campo, sinal) {
     const classif = sqlClassificacao(fonte, filtros, false);
-    const dataCol = tipo === 'compra' ? 'N.DT_ENTRADA' : 'N.DT_EMISSAO';
     const lista = await lerFonte(db, fonte, (f) => `
-      SELECT CAST(${dataCol} AS DATE) AS DIA, SUM(${sqlValor(f)}) AS VALOR
+      SELECT CAST(${colunaData(tipo, f, filtros)} AS DATE) AS DIA, SUM(${sqlValor(f)}) AS VALOR
       FROM ${f.item} I
       JOIN ${f.nota} N ON N.${f.id} = I.${f.id}
       ${classif.join}
       WHERE ${predNota(tipo, filtros, f)}
         AND ${predItem(modo)}
         ${classif.where}
-      GROUP BY CAST(${dataCol} AS DATE)`);
+      GROUP BY 1`);
     for (const r of lista || []) celula(r.DIA)[campo] += sinal * centavos(r.VALOR);
   }
   for (const fonte of fontesVendaEscopo(usaManage, filtros)) {
@@ -611,16 +622,15 @@ async function porMes(db, usaManage, filtros) {
   }
   async function acumular(fonte, tipo, modo, campo, sinal) {
     const classif = sqlClassificacao(fonte, filtrosAno, false);
-    const dataCol = tipo === 'compra' ? 'N.DT_ENTRADA' : 'N.DT_EMISSAO';
     const lista = await lerFonte(db, fonte, (f) => `
-      SELECT EXTRACT(MONTH FROM CAST(${dataCol} AS DATE)) AS MES, SUM(${sqlValor(f)}) AS VALOR
+      SELECT EXTRACT(MONTH FROM CAST(${colunaData(tipo, f, filtrosAno)} AS DATE)) AS MES, SUM(${sqlValor(f)}) AS VALOR
       FROM ${f.item} I
       JOIN ${f.nota} N ON N.${f.id} = I.${f.id}
       ${classif.join}
       WHERE ${predNota(tipo, filtrosAno, f)}
         AND ${predItem(modo)}
         ${classif.where}
-      GROUP BY EXTRACT(MONTH FROM CAST(${dataCol} AS DATE))`);
+      GROUP BY 1`);
     for (const r of lista || []) {
       const cel = celula(r.MES);
       if (cel) cel[campo] += sinal * centavos(r.VALOR);
@@ -1679,7 +1689,7 @@ async function vendasDetalhe(db, usaManage, filtros) {
     FROM TB_NFVENDA N
     LEFT JOIN TB_NFV_ITEM I ON I.ID_NFVENDA = N.ID_NFVENDA
     WHERE N.STATUS IN ('C', 'X')
-      AND N.DT_EMISSAO >= '${filtros.inicio}' AND N.DT_EMISSAO < '${filtros.fimExclusivo}'
+      AND ${sqlDataVenda(null, filtros)} >= '${filtros.inicio}' AND ${sqlDataVenda(null, filtros)} < '${filtros.fimExclusivo}'
       ${modelos}
     GROUP BY TRIM(N.STATUS)`);
   for (const r of fora || []) {
@@ -1732,7 +1742,7 @@ async function detalharDashboard(db, opcoes = {}) {
   const linhas = [];
   async function lerLado(fonte, tipo, modo, natureza, sinal) {
     const classif = sqlClassificacao(fonte, filtros, true);
-    const dataCol = tipo === 'compra' ? 'N.DT_ENTRADA' : 'N.DT_EMISSAO';
+    const dataCol = colunaData(tipo, fonte, filtros);
     const lista = await lerFonte(db, fonte, (f) => `
       SELECT N.NF_NUMERO AS NOTA, ${dataCol} AS DATA, I.NUM_ITEM AS ITEM,
              COALESCE(TRIM(PRD.COD_NCM), '') AS NCM,
@@ -1814,6 +1824,7 @@ function montarFiltros(opcoes, perfil) {
       modelosVenda: MODELOS_FISCAIS,
       modelosCompra: MODELOS_FISCAIS,
       dia: fim,
+      dataFiscal: true,
     };
   }
   const inicio = parseIso(opcoes.inicio);
@@ -1829,6 +1840,7 @@ function montarFiltros(opcoes, perfil) {
     fimExclusivo: addDias(fim, 1),
     modelosVenda: fiscal ? MODELOS_FISCAIS : (modelo ? [modelo] : MODELOS_VENDA),
     modelosCompra: fiscal ? MODELOS_FISCAIS : (modelo ? [modelo] : null),
+    dataFiscal: fiscal,
   };
 }
 
