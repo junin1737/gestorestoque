@@ -150,12 +150,15 @@ async function sincronizarUsuariosDaBase(db, appCfg) {
 router.get('/network', (_req, res) => {
   const os = require('os');
   const { PORT } = require('./config');
-  const nets = os.networkInterfaces();
+  try {
+  const nets = os.networkInterfaces() || {};
   const addresses = [];
   for (const name of Object.keys(nets)) {
     for (const net of nets[name] || []) {
+      // No Windows uma placa desconectada pode vir null e derrubar a leitura do IP.
+      if (!net || net.internal) continue;
       if (net.family !== 'IPv4' && net.family !== 4) continue;
-      if (net.internal) continue;
+      if (!net.address) continue;
       addresses.push({ interface: name, address: net.address, url: `http://${net.address}:${PORT}` });
     }
   }
@@ -170,6 +173,19 @@ router.get('/network', (_req, res) => {
     primaryUrl: primary ? primary.url : `http://127.0.0.1:${PORT}`,
     addresses,
   });
+  } catch (err) {
+    console.warn('Leitura do IP da rede:', err.message);
+    res.json({
+      ok: true,
+      port: PORT,
+      hostname: 'localhost',
+      localUrl: `http://127.0.0.1:${PORT}`,
+      hostUrl: `http://127.0.0.1:${PORT}`,
+      primaryIp: '127.0.0.1',
+      primaryUrl: `http://127.0.0.1:${PORT}`,
+      addresses: [],
+    });
+  }
 });
 
 router.get('/qrcode', async (req, res) => {

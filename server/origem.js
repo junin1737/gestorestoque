@@ -27,9 +27,11 @@ function clientIp(req) {
 
 function serverAddresses() {
   const out = new Set(['127.0.0.1', '::1']);
-  const nets = os.networkInterfaces();
+  const nets = os.networkInterfaces() || {};
   for (const name of Object.keys(nets)) {
-    for (const net of nets[name] || []) out.add(net.address);
+    for (const net of nets[name] || []) {
+      if (net && net.address) out.add(net.address);
+    }
   }
   return out;
 }
