@@ -18,13 +18,13 @@
   gestorFechado:
 !macroend
 
-; Firewall da porta e do programa. Sem a regra do programa, o Windows pergunta de novo
-; a cada atualização e o "Permitir" de um usuário comum não fica gravado.
+; Firewall da porta e do programa. Não apaga a liberação já gravada: no Windows Server
+; apagar a regra faz o sistema pedir autorização dos outros computadores de novo.
 !macro customInstall
-  ExecWait 'netsh advfirewall firewall delete rule name="Gestor Estoque Online"'
-  ExecWait 'netsh advfirewall firewall delete rule name="Gestor Estoque Online programa"'
-  ExecWait 'netsh advfirewall firewall add rule name="Gestor Estoque Online programa" dir=in action=allow program="$INSTDIR\${PRODUCT_FILENAME}.exe" enable=yes profile=any'
-  ExecWait 'netsh advfirewall firewall add rule name="Gestor Estoque Online" dir=in action=allow protocol=TCP localport=5078 profile=any'
+  ExecWait 'netsh advfirewall firewall set rule name="Gestor Estoque Online programa" new program="$INSTDIR\${APP_EXECUTABLE_FILENAME}" dir=in action=allow enable=yes profile=any'
+  ExecWait 'netsh advfirewall firewall add rule name="Gestor Estoque Online programa" dir=in action=allow program="$INSTDIR\${APP_EXECUTABLE_FILENAME}" enable=yes profile=any'
+  ExecWait 'netsh advfirewall firewall set rule name="Gestor Estoque Online" new dir=in action=allow protocol=TCP localport=5078 enable=yes profile=any'
+  ExecWait 'netsh advfirewall firewall add rule name="Gestor Estoque Online" dir=in action=allow protocol=TCP localport=5078 enable=yes profile=any'
 !macroend
 
 !macro customUnInstall

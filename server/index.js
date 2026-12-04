@@ -206,17 +206,7 @@ app.get('*', (req, res) => {
 });
 
 function lanAddresses() {
-  const nets = os.networkInterfaces() || {};
-  const out = [];
-  for (const name of Object.keys(nets)) {
-    for (const net of nets[name] || []) {
-      if (!net || net.internal) continue;
-      if (net.family !== 'IPv4' && net.family !== 4) continue;
-      if (!net.address) continue;
-      out.push({ interface: name, address: net.address });
-    }
-  }
-  return out;
+  try { return require('./rede').listarIpv4(); } catch { return []; }
 }
 
 function printListenInfo() {
@@ -229,6 +219,8 @@ function printListenInfo() {
   }
   console.log('Mantenha esta janela aberta. No celular use o IP/hostname da rede + porta.');
 }
+
+try { require('./rede').garantirFirewall(PORT); } catch (err) { console.warn('Firewall:', err.message); }
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   printListenInfo();

@@ -150,39 +150,35 @@ async function sincronizarUsuariosDaBase(db, appCfg) {
 router.get('/network', (_req, res) => {
   const os = require('os');
   const { PORT } = require('./config');
+  let hostname = 'localhost';
+  try { hostname = os.hostname() || hostname; } catch { /* Windows Server pode falhar no nome */ }
   try {
-  const nets = os.networkInterfaces() || {};
-  const addresses = [];
-  for (const name of Object.keys(nets)) {
-    for (const net of nets[name] || []) {
-      // No Windows uma placa desconectada pode vir null e derrubar a leitura do IP.
-      if (!net || net.internal) continue;
-      if (net.family !== 'IPv4' && net.family !== 4) continue;
-      if (!net.address) continue;
-      addresses.push({ interface: name, address: net.address, url: `http://${net.address}:${PORT}` });
-    }
-  }
-  const primary = addresses[0] || null;
-  res.json({
-    ok: true,
-    port: PORT,
-    hostname: os.hostname(),
-    localUrl: `http://127.0.0.1:${PORT}`,
-    hostUrl: `http://${os.hostname()}:${PORT}`,
-    primaryIp: primary ? primary.address : '127.0.0.1',
-    primaryUrl: primary ? primary.url : `http://127.0.0.1:${PORT}`,
-    addresses,
-  });
+    const addresses = require('./rede').listarIpv4().map((a) => ({
+      interface: a.interface,
+      address: a.address,
+      url: `http://${a.address}:${PORT}`,
+    }));
+    const primary = addresses[0] || null;
+    res.json({
+      ok: true,
+      port: PORT,
+      hostname,
+      localUrl: `http://127.0.0.1:${PORT}`,
+      hostUrl: `http://${hostname}:${PORT}`,
+      primaryIp: primary ? primary.address : '127.0.0.1',
+      primaryUrl: primary ? primary.url : `http://${hostname}:${PORT}`,
+      addresses,
+    });
   } catch (err) {
     console.warn('Leitura do IP da rede:', err.message);
     res.json({
       ok: true,
       port: PORT,
-      hostname: 'localhost',
+      hostname,
       localUrl: `http://127.0.0.1:${PORT}`,
-      hostUrl: `http://127.0.0.1:${PORT}`,
+      hostUrl: `http://${hostname}:${PORT}`,
       primaryIp: '127.0.0.1',
-      primaryUrl: `http://127.0.0.1:${PORT}`,
+      primaryUrl: `http://${hostname}:${PORT}`,
       addresses: [],
     });
   }

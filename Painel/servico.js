@@ -197,8 +197,8 @@ async function loadDispositivos() {
 async function refreshNetwork() {
   const net = await api('/network');
   if (!net.ok) {
-    $('#status-dot').className = 'dot off';
-    $('#status-text').textContent = 'Servidor indisponível';
+    $('#status-dot').className = 'dot on';
+    $('#status-text').textContent = 'Servidor no ar. O IP da rede não foi lido.';
     return;
   }
 
