@@ -1,35 +1,39 @@
-/* Relógio civil de Brasília para as telas. Não usa o fuso do computador. */
+/*
+ * Relógio da máquina onde o Gestor roda, para as telas.
+ * O servidor manda junto com a página a hora de parede e o fuso do Windows dele (window.__RELOGIO_SERVIDOR__).
+ * Assim o celular pelo túnel, noutro fuso ou com outro relógio, mostra a mesma hora da loja.
+ * Sem esse dado (página aberta direto no computador do Gestor), usa o relógio do próprio computador.
+ */
 (function (global) {
-  const FUSO = 'America/Sao_Paulo';
-  const DIAS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const srv = global.__RELOGIO_SERVIDOR__;
+  const temServidor = !!(srv && Number.isFinite(Number(srv.parede)) && Number.isFinite(Number(srv.fuso)));
+  // Diferença entre a hora de parede da máquina do Gestor e o relógio deste aparelho, medida ao abrir a página.
+  const delta = temServidor ? Number(srv.parede) - Date.now() : 0;
+  const fusoServidor = temServidor ? Number(srv.fuso) : null;
 
   function partes(instante) {
-    const data = instante instanceof Date ? instante : new Date(instante || Date.now());
-    const fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: FUSO,
-      hourCycle: 'h23',
-      weekday: 'short',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    const p = {};
-    fmt.formatToParts(data).forEach((parte) => {
-      if (parte.type !== 'literal') p[parte.type] = parte.value;
-    });
-    let h = Number(p.hour);
-    if (h === 24) h = 0;
+    // Agora: relógio da máquina do Gestor. Instante vindo do servidor: lido no fuso do Windows dele.
+    let data;
+    if (instante == null || instante === '') {
+      if (!temServidor) data = new Date();
+      else {
+        const d = new Date(Date.now() + delta);
+        return {
+          y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(),
+          h: d.getUTCHours(), min: d.getUTCMinutes(), s: d.getUTCSeconds(), diaSemana: d.getUTCDay(),
+        };
+      }
+    } else data = instante instanceof Date ? instante : new Date(instante);
+    if (temServidor) {
+      const d = new Date(data.getTime() - fusoServidor * 60000);
+      return {
+        y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(),
+        h: d.getUTCHours(), min: d.getUTCMinutes(), s: d.getUTCSeconds(), diaSemana: d.getUTCDay(),
+      };
+    }
     return {
-      y: Number(p.year),
-      m: Number(p.month),
-      d: Number(p.day),
-      h,
-      min: Number(p.minute),
-      s: Number(p.second),
-      diaSemana: DIAS[p.weekday] ?? 0,
+      y: data.getFullYear(), m: data.getMonth() + 1, d: data.getDate(),
+      h: data.getHours(), min: data.getMinutes(), s: data.getSeconds(), diaSemana: data.getDay(),
     };
   }
 
@@ -38,7 +42,7 @@
   }
 
   function hoje() {
-    const p = partes(new Date());
+    const p = partes();
     return `${p.y}-${pad(p.m)}-${pad(p.d)}`;
   }
 
@@ -56,17 +60,17 @@
   }
 
   function texto(instante) {
-    return dePartes(partes(instante || new Date()), false);
+    return dePartes(partes(instante), false);
   }
 
   function textoCompleto(instante) {
-    return dePartes(partes(instante || new Date()), true);
+    return dePartes(partes(instante), true);
   }
 
   function data(instante) {
-    const p = partes(instante || new Date());
+    const p = partes(instante);
     return `${pad(p.d)}/${pad(p.m)}/${p.y}`;
   }
 
-  global.GestorHora = { fuso: FUSO, partes, hoje, somarDias, texto, textoCompleto, data };
+  global.GestorHora = { fuso: 'maquina', partes, hoje, somarDias, texto, textoCompleto, data };
 })(window);

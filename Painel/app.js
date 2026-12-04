@@ -313,16 +313,19 @@ async function pedirWhatsapp(acao) {
 
 function setCfgTab(tab) {
   if (tab === 'supervisor' && !state.usuario?.supervisor) tab = 'tema';
+  if ((tab === 'pagamentos' || tab === 'comissoes') && !podeFinanceiro()) tab = 'tema';
   stateCfgTab = tab || 'tema';
   state.cfgTab = stateCfgTab;
   $$('#cfg-tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.cfgTab === stateCfgTab));
-  ['tema', 'produtos', 'tributos', 'saida', 'clientes', 'servicos', 'etiquetas', 'conexoes', 'importacao', 'supervisor'].forEach((id) => {
+  ['tema', 'produtos', 'tributos', 'saida', 'clientes', 'servicos', 'etiquetas', 'conexoes', 'pagamentos', 'comissoes', 'importacao', 'supervisor'].forEach((id) => {
     const pane = $(`#cfg-tab-${id}`);
     if (pane) pane.hidden = id !== stateCfgTab;
   });
+  if (stateCfgTab === 'pagamentos') window.Financeiro?.montarCfgPagamentos($('#cfg-fin-pagamentos'));
+  if (stateCfgTab === 'comissoes') window.Financeiro?.montarCfgComissoes($('#cfg-fin-comissoes'));
   const salvar = $('#cfg-params-salvar');
   if (salvar) {
-    salvar.hidden = stateCfgTab === 'tema' || stateCfgTab === 'produtos' || stateCfgTab === 'clientes' || stateCfgTab === 'servicos' || stateCfgTab === 'etiquetas' || stateCfgTab === 'conexoes' || stateCfgTab === 'importacao' || stateCfgTab === 'supervisor';
+    salvar.hidden = ['tema', 'produtos', 'clientes', 'servicos', 'etiquetas', 'conexoes', 'importacao', 'supervisor', 'pagamentos', 'comissoes'].includes(stateCfgTab);
     const barra = salvar.closest('.toolbar');
     if (barra) barra.hidden = salvar.hidden;
   }
@@ -335,6 +338,8 @@ function setCfgTab(tab) {
     servicos: 'Mensagens padrão dos serviços',
     etiquetas: 'Etiquetas',
     conexoes: 'WhatsApp e Instagram',
+    pagamentos: 'Formas de pagamento e parcelamento',
+    comissoes: 'Comissões, metas e Rank de Vendedores',
     importacao: 'Importação automática',
     supervisor: 'Supervisor',
   };
@@ -1399,6 +1404,38 @@ function podeServicos() {
   return !!state.servicos && can('servicos', 'acesso');
 }
 
+/** Financeiro (contas, caixa, bancos e configurações de pagamento/comissão). Contador e MT Entradas não veem. */
+function podeFinanceiro() {
+  if (state.usuario?.contador || state.usuario?.mtEntradas) return false;
+  return can('financeiro', 'acesso');
+}
+
+/** Rank de Vendedores: só com a permissão marcada, inclusive no supervisor. */
+function podeRank() {
+  const v = state.usuario?.permissoes?.rank_vendedores?.acesso;
+  return v === true || v === 'true' || v === 1;
+}
+
+function mostrarNavFinanceiro() {
+  const fin = podeFinanceiro();
+  ['nav-secao-financeiro', 'nav-fin-resumo', 'nav-fin-receber', 'nav-fin-pagar', 'nav-fin-caixa', 'nav-fin-bancos',
+    'nav-fin-resumo-mobile', 'nav-fin-receber-mobile', 'nav-fin-pagar-mobile', 'nav-fin-caixa-mobile', 'nav-fin-bancos-mobile',
+    'cfg-tab-btn-pagamentos', 'cfg-tab-btn-comissoes'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !fin;
+  });
+  const rank = podeRank();
+  ['nav-rank', 'nav-rank-mobile'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !rank;
+  });
+  const com = can('relatorios', 'acesso') && !state.usuario?.contador;
+  ['nav-comissoes', 'nav-comissoes-mobile'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !com;
+  });
+}
+
 function mostrarNavServicos() {
   const mostrar = podeServicos();
   if ($('#nav-servicos')) $('#nav-servicos').hidden = !mostrar;
@@ -1475,6 +1512,7 @@ async function enterApp() {
   if ($('#nav-central-ofertas-mobile')) $('#nav-central-ofertas-mobile').hidden = !showCentral;
   if ($('#dash-central-ofertas')) $('#dash-central-ofertas').hidden = !showCentral;
   mostrarNavServicos();
+  mostrarNavFinanceiro();
   const tabSup = $('#cfg-tab-btn-supervisor');
   if (tabSup) tabSup.hidden = !state.usuario?.supervisor;
   const tabImp = $('#cfg-tab-btn-importacao');
@@ -1598,6 +1636,7 @@ $('#mais-sheet-back')?.addEventListener('click', () => setMaisOpen(false));
 $('#mais-sheet')?.querySelectorAll('[data-page]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     setMaisOpen(false);
+    if (btn.dataset.fin) window.Financeiro?.definir(btn.dataset.fin);
     if (btn.dataset.perfil) state.dashAbertura = { perfil: btn.dataset.perfil, secao: btn.dataset.secao || 'resumo' };
     if (btn.dataset.relatorio) {
       window.Relatorios?.definir(btn.dataset.relatorio);
@@ -1804,8 +1843,9 @@ function setNavActive(page) {
   const atual = state.dashAtual;
   const pagina = page === 'gondola' || page === 'ofertas' ? 'estoque' : page;
   $$('.nav-btn').forEach((b) => {
-    let on = b.dataset.page === pagina && !b.dataset.relatorio;
+    let on = b.dataset.page === pagina && !b.dataset.relatorio && !b.dataset.fin;
     if (b.dataset.relatorio) on = pagina === 'relatorios' && b.dataset.relatorio === window.Relatorios?.atual?.();
+    if (b.dataset.fin) on = pagina === 'financeiro' && b.dataset.fin === window.Financeiro?.atual?.();
     if (page === 'dashboard') {
       if (b.dataset.perfil) {
         on = !!atual && b.dataset.perfil === atual.perfil && (b.dataset.secao || 'resumo') === (atual.secao || 'resumo');
@@ -1820,13 +1860,14 @@ function setNavActive(page) {
   $$('#mobile-nav [data-page]').forEach((b) => b.classList.toggle('active', b.dataset.page === pagina && !atual));
   const mais = $('#btn-mais-mobile');
   if (mais) {
-    mais.classList.toggle('active', ['clientes', 'compras', 'condicionais', 'servicos', 'faturamento', 'central-ofertas', 'alteracoes', 'relatorios', 'usuarios', 'preferencias'].includes(page));
+    mais.classList.toggle('active', ['clientes', 'compras', 'condicionais', 'servicos', 'faturamento', 'central-ofertas', 'alteracoes', 'relatorios', 'usuarios', 'preferencias', 'financeiro', 'comissoes', 'rank'].includes(page));
   }
 }
 
 $$('.nav-btn').forEach((btn) => {
   btn.addEventListener('click', async () => {
     document.body.classList.remove('sidebar-open');
+    if (btn.dataset.fin) window.Financeiro?.definir(btn.dataset.fin);
     if (btn.dataset.relatorio) {
       window.Relatorios?.definir(btn.dataset.relatorio);
       revelarRelatorio();
@@ -1960,6 +2001,17 @@ async function showPage(page) {
     showMsg(state.servicos ? 'Sem permissão para Faturamento.' : 'O módulo de Serviços não está liberado para esta loja.');
     page = 'dashboard';
   }
+  if (page === 'financeiro' && !podeFinanceiro()) {
+    showMsg('Sem permissão para o Financeiro.');
+    page = 'dashboard';
+  }
+  if (page === 'comissoes' && !(can('relatorios', 'acesso') && !state.usuario?.contador)) {
+    showMsg('Sem permissão para relatórios.');
+    page = 'dashboard';
+  }
+  // O Rank de Vendedores virou aba do Dashboard.
+  if (page === 'rank') page = 'dashboard';
+  window.Financeiro?.pararRank?.();
   if (page === 'empresas') page = 'dashboard';
   if (page === 'usuarios' && !state.usuario?.supervisor) {
     showMsg('Só o supervisor cadastra os usuários do painel.');
@@ -2016,6 +2068,9 @@ async function showPage(page) {
   if ($('#page-condicionais')) $('#page-condicionais').hidden = page !== 'condicionais';
   if ($('#page-servicos')) $('#page-servicos').hidden = page !== 'servicos';
   if ($('#page-faturamento')) $('#page-faturamento').hidden = page !== 'faturamento';
+  if ($('#page-financeiro')) $('#page-financeiro').hidden = page !== 'financeiro';
+  if ($('#page-comissoes')) $('#page-comissoes').hidden = page !== 'comissoes';
+  if ($('#page-rank')) $('#page-rank').hidden = page !== 'rank';
   if ($('#page-central-ofertas')) $('#page-central-ofertas').hidden = page !== 'central-ofertas';
   if ($('#page-alteracoes')) $('#page-alteracoes').hidden = page !== 'alteracoes';
   $('#page-usuarios').hidden = page !== 'usuarios';
@@ -2093,6 +2148,10 @@ async function showPage(page) {
     $('#page-title').textContent = 'Faturamento';
     $('#page-sub').textContent = 'NFS-e';
     window.Faturamento?.onPageEnter();
+  } else if (page === 'financeiro') {
+    window.Financeiro?.onPageEnter();
+  } else if (page === 'comissoes') {
+    window.Financeiro?.onComissoes();
   } else if (page === 'central-ofertas') {
     $('#page-title').textContent = 'Central de Ofertas';
     $('#page-sub').textContent = 'Configurações e produtos da loja';
@@ -3583,170 +3642,183 @@ async function loadUsuarios() {
 }
 
 let usuarioEditando = null;
+let usuarioSnapshot = '';
+
+const USR_DESKTOP = () => window.matchMedia('(min-width: 900px)').matches;
 
 function fecharUsuario() {
   usuarioEditando = null;
+  usuarioSnapshot = '';
   const drawer = $('#user-drawer');
   const back = $('#user-drawer-back');
   if (drawer) drawer.hidden = true;
   if (back) back.hidden = true;
+  if ($('#usr-vazio')) $('#usr-vazio').hidden = false;
+  $$('.user-row').forEach((r) => r.classList.remove('on'));
+}
+
+/** Valor de uma permissão da ficha: interruptor vira 'true'/'false'; nível (Nenhum/Ver/Editar) vem do campo escondido. */
+function permVal(card, chave) {
+  const el = $(`[data-perm="${chave}"]`, card);
+  if (!el) return undefined;
+  return el.type === 'checkbox' ? String(el.checked) : el.value;
+}
+
+/** Módulos que o usuário tem liberados (para o resumo na lista). */
+function contarModulos(u) {
+  if (u.supervisor) return -1;
+  const p = u.permissoes || {};
+  return ['estoque', 'alteracoes', 'relatorios', 'usuarios', 'importacao', 'compras', 'clientes', 'condicionais', 'servicos',
+    'financeiro', 'rank_vendedores', 'central_ofertas', 'massa', 'classificacao_ncm', 'dashboard_padrao', 'dashboard_contador',
+    'dashboard_entradas', 'online']
+    .filter((k) => (k === 'relatorios' || k === 'clientes' || k === 'condicionais' ? p[k]?.acesso !== false : !!p[k]?.acesso)).length;
+}
+
+function iniciaisUsuario(nome) {
+  const partes = String(nome || '?').trim().split(/\s+/).filter(Boolean);
+  return ((partes[0]?.[0] || '?') + (partes.length > 1 ? partes[partes.length - 1][0] : (partes[0]?.[1] || ''))).toUpperCase();
+}
+
+function resumoUsuario(u) {
+  if (u.supervisor) return 'Acesso a tudo · senha da MT Automações';
+  if (u.mtEntradas) return '<span class="usr-tag roxo">MT Entradas</span> notas de entrada';
+  const n = contarModulos(u);
+  const semSenha = u.temSenha === false ? '<span class="usr-tag aviso">sem senha</span> ' : '';
+  return `${semSenha}${n ? `${n} ${n === 1 ? 'módulo liberado' : 'módulos liberados'}` : 'nada liberado'}`;
 }
 
 function htmlFormUsuario(u) {
+  const p = u.permissoes || {};
+  const travado = !!(u.supervisor || u.mtEntradas);
+  const sw = (chave, titulo, desc, ligado, opts = {}) => {
+    const dis = opts.dis ?? travado;
+    return `<label class="usr-linha${dis ? ' travada' : ''}"><span class="usr-txt"><b>${titulo}</b>${desc ? `<small>${desc}</small>` : ''}</span>
+      <input type="checkbox" class="usr-sw" data-perm="${chave}" ${ligado ? 'checked' : ''} ${dis ? 'disabled' : ''} aria-label="${escapeAttr(titulo)}" /></label>`;
+  };
+  const nivel = (chave, titulo, desc, lista, atual) => `<div class="usr-linha${travado ? ' travada' : ''}"><span class="usr-txt"><b>${titulo}</b>${desc ? `<small>${desc}</small>` : ''}</span>
+      <span class="usr-seg" role="group" aria-label="${escapeAttr(titulo)}">${lista.map(([v, n]) => `<button type="button" data-nivel="${v}" class="${v === atual ? 'on' : ''}" ${travado ? 'disabled' : ''}>${n}</button>`).join('')}</span>
+      <input type="hidden" data-perm="${chave}" value="${escapeAttr(atual)}" /></div>`;
+  const NIV = [['nenhum', 'Nenhum'], ['visualizar', 'Ver'], ['editar', 'Editar']];
+  const sup = !!u.supervisor;
+  const grupo = (titulo, corpo, extra = '') => `<section class="usr-grupo"><header><h3>${titulo}</h3>${extra}</header>${corpo}</section>`;
+  const estoqueOn = !!p.estoque?.acesso;
+  const senhaPh = u.mtEntradas ? 'Conferida pela MT Automações' : sup ? 'Definida pela MT Automações' : (u.temSenha ? 'Deixe em branco para manter' : 'Definir senha');
+  const sub = sup ? 'Supervisor · acesso a tudo' : u.mtEntradas ? 'Usuário de notas de entrada' : `Funcionário ${escapeHtml(String(u.id))} no Clipp`;
+  const selo = sup || u.mtEntradas ? '' : (u.temSenha ? '<span class="usr-tag ok">senha definida</span>' : '<span class="usr-tag aviso">sem senha</span>');
   return `
-      <div class="grid-2">
-        <label>Nome<input value="${escapeAttr(u.nome)}" disabled /></label>
-        <label>Nova senha<input type="text" class="senha-mascarada" data-field="senha" autocomplete="off" data-1p-ignore="true" data-lpignore="true" placeholder="${u.mtEntradas ? 'Conferida pela MT Automações' : u.supervisor ? 'Definida pela MT Automações' : (u.temSenha ? '••••••' : 'Definir senha')}" ${u.supervisor || u.mtEntradas ? 'disabled' : ''} /></label>
-      </div>
-      <div class="perm-grid">
-        <label>Acesso Estoque
-          <select data-perm="estoque.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.permissoes?.estoque?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.estoque?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Ficha
-          <select data-perm="estoque.ficha" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            ${permOptions(['nenhum', 'visualizar', 'editar'], u.permissoes?.estoque?.ficha || 'nenhum')}
-          </select>
-        </label>
-        <label>Preços
-          <select data-perm="estoque.precos" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            ${permOptions(['nenhum', 'visualizar', 'editar', 'total'], u.permissoes?.estoque?.precos || 'nenhum')}
-          </select>
-        </label>
-        <label>Quantidades
-          <select data-perm="estoque.quantidades" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            ${permOptions(['nenhum', 'visualizar', 'editar'], u.permissoes?.estoque?.quantidades || 'nenhum')}
-          </select>
-        </label>
-        <label>Relatório Alterações
-          <select data-perm="alteracoes.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.permissoes?.alteracoes?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.alteracoes?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Relatórios
-          <select data-perm="relatorios.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.permissoes?.relatorios?.acesso !== false ? 'selected' : ''}>Sim</option>
-            <option value="false" ${u.permissoes?.relatorios?.acesso === false ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Usuários
-          <select data-perm="usuarios.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.permissoes?.usuarios?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.usuarios?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Notas de entrada
-          <select data-perm="importacao.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.permissoes?.importacao?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.importacao?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        ${state.modulos?.online ? `<label>Acesso online
-          <select data-perm="online.acesso" ${u.supervisor ? 'disabled' : ''} title="${u.supervisor ? 'O supervisor já entra com acesso total.' : ''}">
-            <option value="true" ${u.supervisor || u.permissoes?.online?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.supervisor && !u.permissoes?.online?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>` : ''}
-        <label>Consultar Compras
-          <select data-perm="compras.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.permissoes?.compras?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.compras?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Clientes
-          <select data-perm="clientes.acesso">
-            <option value="true" ${u.permissoes?.clientes?.acesso !== false ? 'selected' : ''}>Sim</option>
-            <option value="false" ${u.permissoes?.clientes?.acesso === false ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Condicionais
-          <select data-perm="condicionais.acesso">
-            <option value="true" ${u.permissoes?.condicionais?.acesso !== false ? 'selected' : ''}>Sim</option>
-            <option value="false" ${u.permissoes?.condicionais?.acesso === false ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Serviços (O.S)
-          <select data-perm="servicos.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.supervisor || u.permissoes?.servicos?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.supervisor && !u.permissoes?.servicos?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Central de Ofertas
-          <select data-perm="central_ofertas.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.supervisor || u.permissoes?.central_ofertas?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.supervisor && !u.permissoes?.central_ofertas?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Alterar preço nas ofertas
-          <select data-perm="central_ofertas.preco" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.supervisor || u.permissoes?.central_ofertas?.preco ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.supervisor && !u.permissoes?.central_ofertas?.preco ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Alteração em massa
-          <select data-perm="massa.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.permissoes?.massa?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.massa?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Classificação por NCM
-          <select data-perm="classificacao_ncm.acesso" ${u.supervisor || u.mtEntradas ? 'disabled' : ''}>
-            <option value="true" ${u.permissoes?.classificacao_ncm?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.classificacao_ncm?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Dashboard
-          <select data-perm="dashboard_padrao.acesso" ${u.supervisor ? 'disabled' : ''}>
-            <option value="true" ${u.supervisor || u.permissoes?.dashboard_padrao?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.supervisor && !u.permissoes?.dashboard_padrao?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Dashboard do contador
-          <select data-perm="dashboard_contador.acesso">
-            <option value="true" ${u.permissoes?.dashboard_contador?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.dashboard_contador?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>Dashboard de entradas
-          <select data-perm="dashboard_entradas.acesso">
-            <option value="true" ${u.permissoes?.dashboard_entradas?.acesso ? 'selected' : ''}>Sim</option>
-            <option value="false" ${!u.permissoes?.dashboard_entradas?.acesso ? 'selected' : ''}>Não</option>
-          </select>
-        </label>
-        <label>CPF/CNPJ do contador
-          <input data-field="documento" value="${escapeAttr(u.documento || '')}" inputmode="numeric" placeholder="Comparado com o painel" ${u.supervisor || u.mtEntradas ? 'disabled' : ''} />
-        </label>
-      </div>`;
+    <div class="usr-cab">
+      <span class="usr-av grande">${escapeHtml(iniciaisUsuario(u.nome))}</span>
+      <div class="usr-cab-nome"><h2>${escapeHtml(u.nome || '')}</h2><p>${sub} ${selo}</p></div>
+      <label class="usr-senha">Nova senha<input type="text" class="senha-mascarada" data-field="senha" autocomplete="off" data-1p-ignore="true" data-lpignore="true" placeholder="${senhaPh}" ${travado ? 'disabled' : ''} /></label>
+    </div>
+    ${travado ? `<p class="usr-aviso">${sup ? 'O supervisor tem acesso a tudo. Só o Rank de Vendedores, os dashboards do contador e de entradas, Clientes e Condicionais podem ser trocados.' : 'O usuário MT Entradas é fixo: entra só nas notas de entrada.'}</p>` : ''}
+    ${grupo('Estoque', `
+      ${nivel('estoque.ficha', 'Ficha do produto', 'Descrição, grupo, NCM, códigos', NIV, p.estoque?.ficha || 'nenhum')}
+      ${nivel('estoque.precos', 'Preços', '“Total” também muda custo e margem', [...NIV, ['total', 'Total']], p.estoque?.precos || 'nenhum')}
+      ${nivel('estoque.quantidades', 'Quantidades', 'Ajuste de saldo', NIV, p.estoque?.quantidades || 'nenhum')}`,
+      `<input type="checkbox" class="usr-sw" data-perm="estoque.acesso" ${estoqueOn ? 'checked' : ''} ${travado ? 'disabled' : ''} aria-label="Acesso ao estoque" />`).replace('<section class="usr-grupo">', `<section class="usr-grupo usr-estoque${estoqueOn ? '' : ' desligado'}">`)}
+    <div class="usr-colunas">
+      ${grupo('Vendas e serviços', `
+        ${sw('clientes.acesso', 'Clientes', 'Consulta e cadastro', p.clientes?.acesso !== false, { dis: false })}
+        ${sw('condicionais.acesso', 'Condicionais', '', p.condicionais?.acesso !== false, { dis: false })}
+        ${sw('servicos.acesso', 'Serviços (O.S)', 'Quadro e ordens de serviço', sup || !!p.servicos?.acesso)}
+        ${sw('central_ofertas.acesso', 'Central de ofertas', '', sup || !!p.central_ofertas?.acesso)}
+        ${sw('central_ofertas.preco', 'Alterar preço nas ofertas', '', sup || !!p.central_ofertas?.preco)}`)}
+      ${grupo('Financeiro', `
+        ${sw('financeiro.acesso', 'Financeiro', 'Contas a receber e a pagar, caixa, bancos, pagamentos e comissões', sup || !!p.financeiro?.acesso)}
+        ${sw('rank_vendedores.acesso', 'Rank de Vendedores', 'Só aparece para quem estiver marcado, mesmo o supervisor', !!p.rank_vendedores?.acesso, { dis: !!u.mtEntradas })}`)}
+      ${grupo('Compras e notas', `
+        ${sw('importacao.acesso', 'Notas de entrada', 'Conferir e gravar notas de compra', sup || !!p.importacao?.acesso)}
+        ${sw('compras.acesso', 'Consultar compras', 'Notas da SEFAZ', sup || !!p.compras?.acesso)}`)}
+      ${grupo('Relatórios e dashboards', `
+        ${sw('relatorios.acesso', 'Relatórios', 'Produtos, NCM, serviços, comissões', sup || p.relatorios?.acesso !== false)}
+        ${sw('alteracoes.acesso', 'Alterações de saldo', '', sup || !!p.alteracoes?.acesso)}
+        ${sw('dashboard_padrao.acesso', 'Dashboard', 'Tela inicial com os números da loja', sup || !!p.dashboard_padrao?.acesso, { dis: sup })}
+        ${sw('dashboard_contador.acesso', 'Dashboard do contador', '', !!p.dashboard_contador?.acesso, { dis: false })}
+        ${sw('dashboard_entradas.acesso', 'Dashboard de entradas', '', !!p.dashboard_entradas?.acesso, { dis: false })}
+        <label class="usr-linha usr-doc${travado ? ' travada' : ''}"><span class="usr-txt"><b>CPF/CNPJ do contador</b><small>Comparado com o painel do contador</small></span>
+          <input data-field="documento" value="${escapeAttr(u.documento || '')}" inputmode="numeric" placeholder="Só números" ${travado ? 'disabled' : ''} /></label>`)}
+      ${grupo('Administração', `
+        ${sw('usuarios.acesso', 'Usuários', 'Esta tela de permissões', sup || !!p.usuarios?.acesso)}
+        ${sw('massa.acesso', 'Alteração em massa', '', sup || !!p.massa?.acesso)}
+        ${sw('classificacao_ncm.acesso', 'Classificação por NCM', '', sup || !!p.classificacao_ncm?.acesso)}
+        ${state.modulos?.online ? sw('online.acesso', 'Acesso pela internet', 'Entrar fora da loja, pelo link online', sup || !!p.online?.acesso, { dis: sup }) : ''}`)}
+    </div>`;
 }
 
-function abrirUsuario(idx) {
+function estadoFicha(card) {
+  return JSON.stringify($$('[data-perm], [data-field]', card).map((el) => (el.type === 'checkbox' ? el.checked : el.value)));
+}
+
+function atualizarPendentes() {
+  const card = $('#user-drawer-body .user-card');
+  const el = $('#usr-pendente');
+  if (!card || !el) return;
+  const atual = JSON.parse(estadoFicha(card));
+  const antes = JSON.parse(usuarioSnapshot || '[]');
+  const n = atual.filter((v, i) => v !== antes[i]).length;
+  el.innerHTML = n ? `<b>${n} ${n === 1 ? 'alteração' : 'alterações'}</b> ainda não ${n === 1 ? 'salva' : 'salvas'} neste usuário` : 'Nenhuma alteração pendente';
+  el.classList.toggle('pendente', n > 0);
+  if ($('#usr-descartar')) $('#usr-descartar').disabled = !n;
+}
+
+function fichaSuja() {
+  const card = $('#user-drawer-body .user-card');
+  return !!(card && usuarioSnapshot && estadoFicha(card) !== usuarioSnapshot);
+}
+
+function abrirUsuario(idx, { semPerguntar = false } = {}) {
   const u = state.usuarios[idx];
   if (!u) return;
+  if (!semPerguntar && usuarioEditando !== idx && fichaSuja() && !confirm('Descartar as alterações não salvas deste usuário?')) return;
   usuarioEditando = idx;
   const titulo = $('#user-drawer-titulo');
   const corpo = $('#user-drawer-body');
   if (titulo) titulo.textContent = u.nome || 'Usuário';
   if (corpo) corpo.innerHTML = `<div class="user-card" data-idx="${idx}">${htmlFormUsuario(u)}</div>`;
+  const card = $('.user-card', corpo);
+  card.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-nivel]');
+    if (!b || b.disabled) return;
+    const linha = b.closest('.usr-linha');
+    $$('[data-nivel]', linha).forEach((x) => x.classList.toggle('on', x === b));
+    $('input[type="hidden"]', linha).value = b.dataset.nivel;
+    atualizarPendentes();
+  });
+  card.addEventListener('change', (e) => {
+    if (e.target.matches('[data-perm="estoque.acesso"]')) $('.usr-estoque', card)?.classList.toggle('desligado', !e.target.checked);
+    atualizarPendentes();
+  });
+  card.addEventListener('input', atualizarPendentes);
+  usuarioSnapshot = estadoFicha(card);
+  atualizarPendentes();
+  $$('.user-row').forEach((r) => r.classList.toggle('on', Number(r.dataset.idx) === idx));
+  if ($('#usr-vazio')) $('#usr-vazio').hidden = true;
   const drawer = $('#user-drawer');
   const back = $('#user-drawer-back');
   if (drawer) drawer.hidden = false;
-  if (back) back.hidden = false;
+  if (back) back.hidden = USR_DESKTOP();
+  if (drawer) drawer.scrollTop = 0;
 }
 
 function renderUsuarios() {
   const box = $('#usuarios-lista');
+  const idAberto = usuarioEditando != null ? state.usuarios[usuarioEditando]?.id : null;
   box.innerHTML = state.usuarios.map((u, idx) => `
-    <button type="button" class="item-row user-row" data-idx="${idx}">
-      <span class="item-avatar">${escapeHtml(String(u.nome || '?').slice(0, 1).toUpperCase())}</span>
-      <strong>${escapeHtml(u.nome || '')}</strong>
-    </button>`).join('');
+    <button type="button" class="user-row usr-item" data-idx="${idx}">
+      <span class="usr-av${u.supervisor ? ' sup' : u.mtEntradas ? ' mt' : ''}">${escapeHtml(iniciaisUsuario(u.nome))}</span>
+      <span class="usr-item-txt"><strong>${escapeHtml(u.nome || '')}</strong><small>${resumoUsuario(u)}</small></span>
+    </button>`).join('') || '<p class="hint">Nenhum usuário.</p>';
   box.querySelectorAll('.user-row').forEach((btn) => {
     btn.addEventListener('click', () => abrirUsuario(Number(btn.dataset.idx)));
   });
   fecharUsuario();
+  applyUsuariosFiltros();
+  // No computador a ficha fica ao lado da lista: reabre o usuário que estava aberto, ou o primeiro.
+  if (USR_DESKTOP() && state.usuarios.length) {
+    const idx = Math.max(0, state.usuarios.findIndex((u) => idAberto != null && u.id === idAberto));
+    abrirUsuario(idx, { semPerguntar: true });
+  }
 }
 
 function applyUsuariosFiltros() {
@@ -3793,59 +3865,64 @@ $('#btn-salvar-usuarios').addEventListener('click', async () => {
       supervisor: !!u.supervisor,
       permissoes: {
         estoque: {
-          acesso: $( '[data-perm="estoque.acesso"]', card).value === 'true',
-          ficha: $('[data-perm="estoque.ficha"]', card).value,
-          precos: $('[data-perm="estoque.precos"]', card).value,
-          quantidades: $('[data-perm="estoque.quantidades"]', card).value,
+          acesso: permVal(card, 'estoque.acesso') === 'true',
+          ficha: permVal(card, 'estoque.ficha'),
+          precos: permVal(card, 'estoque.precos'),
+          quantidades: permVal(card, 'estoque.quantidades'),
         },
         alteracoes: {
-          acesso: $('[data-perm="alteracoes.acesso"]', card).value === 'true',
+          acesso: permVal(card, 'alteracoes.acesso') === 'true',
         },
         relatorios: {
-          acesso: $('[data-perm="relatorios.acesso"]', card)?.value !== 'false',
+          acesso: permVal(card, 'relatorios.acesso') !== 'false',
         },
         usuarios: {
-          acesso: $('[data-perm="usuarios.acesso"]', card).value === 'true',
+          acesso: permVal(card, 'usuarios.acesso') === 'true',
         },
         importacao: {
-          acesso: $('[data-perm="importacao.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'importacao.acesso') === 'true',
         },
         compras: {
-          acesso: $('[data-perm="compras.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'compras.acesso') === 'true',
         },
         clientes: {
-          acesso: $('[data-perm="clientes.acesso"]', card)?.value !== 'false',
+          acesso: permVal(card, 'clientes.acesso') !== 'false',
         },
         condicionais: {
-          acesso: $('[data-perm="condicionais.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'condicionais.acesso') === 'true',
         },
         central_ofertas: {
-          acesso: $('[data-perm="central_ofertas.acesso"]', card)?.value === 'true',
-          preco: $('[data-perm="central_ofertas.preco"]', card)?.value === 'true',
+          acesso: permVal(card, 'central_ofertas.acesso') === 'true',
+          preco: permVal(card, 'central_ofertas.preco') === 'true',
         },
         servicos: {
-          acesso: $('[data-perm="servicos.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'servicos.acesso') === 'true',
+        },
+        financeiro: {
+          acesso: permVal(card, 'financeiro.acesso') === 'true',
+        },
+        rank_vendedores: {
+          acesso: permVal(card, 'rank_vendedores.acesso') === 'true',
         },
         massa: {
-          acesso: $('[data-perm="massa.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'massa.acesso') === 'true',
         },
         classificacao_ncm: {
-          acesso: $('[data-perm="classificacao_ncm.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'classificacao_ncm.acesso') === 'true',
         },
         dashboard_padrao: {
-          acesso: $('[data-perm="dashboard_padrao.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'dashboard_padrao.acesso') === 'true',
         },
         dashboard_contador: {
-          acesso: $('[data-perm="dashboard_contador.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'dashboard_contador.acesso') === 'true',
         },
         dashboard_entradas: {
-          acesso: $('[data-perm="dashboard_entradas.acesso"]', card)?.value === 'true',
+          acesso: permVal(card, 'dashboard_entradas.acesso') === 'true',
         },
       },
       documento: String($('[data-field="documento"]', card)?.value || '').replace(/\D/g, ''),
     };
-    const selOnline = $('[data-perm="online.acesso"]', card);
-    if (selOnline) next.permissoes.online = { acesso: selOnline.value === 'true' };
+    if ($('[data-perm="online.acesso"]', card)) next.permissoes.online = { acesso: permVal(card, 'online.acesso') === 'true' };
     const senha = $('[data-field="senha"]', card)?.value;
     if (senha) next.senha = senha;
     return next;
@@ -3880,6 +3957,7 @@ $('#btn-salvar-usuarios').addEventListener('click', async () => {
     if ($('#nav-central-ofertas-mobile')) $('#nav-central-ofertas-mobile').hidden = !showCentral;
     if ($('#dash-central-ofertas')) $('#dash-central-ofertas').hidden = !showCentral;
     mostrarNavServicos();
+    mostrarNavFinanceiro();
     const showCompras = !!state.consultarCompras && can('compras', 'acesso');
     if ($('#nav-compras')) $('#nav-compras').hidden = !showCompras;
     if ($('#nav-compras-mobile')) $('#nav-compras-mobile').hidden = !showCompras;
@@ -3904,6 +3982,7 @@ $('#btn-salvar-usuarios').addEventListener('click', async () => {
 $('#user-drawer-salvar')?.addEventListener('click', () => $('#btn-salvar-usuarios')?.click());
 $('#user-drawer-fechar')?.addEventListener('click', fecharUsuario);
 $('#user-drawer-back')?.addEventListener('click', fecharUsuario);
+$('#usr-descartar')?.addEventListener('click', () => { if (usuarioEditando != null) abrirUsuario(usuarioEditando, { semPerguntar: true }); });
 
 function fmtDataHora(data, hora, dataHoraPronta) {
   const ready = String(dataHoraPronta || '').trim();

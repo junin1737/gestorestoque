@@ -1,8 +1,8 @@
 'use strict';
 
-const { partesBrasilia } = require('./datetime');
+const { partesMaquina: partesBrasilia } = require('./datetime');
 
-/** Chave do dia se o horário de Brasília já chegou e ainda está na janela de 90s. Vazio se não deve desligar. */
+/** Chave do dia se o horário da máquina (relógio do Windows) já chegou e ainda está na janela de 90s. Vazio se não deve desligar. */
 function chaveRotinaDesligamento(rotinas, agora) {
   if (!rotinas || rotinas.ativo !== true) return '';
   let p;

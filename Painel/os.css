@@ -274,3 +274,29 @@ html[data-theme="escuro"] .os {
 @media (prefers-reduced-motion: reduce) {
   .os-chave::after, .os-col, .os-card .acoes { transition: none; }
 }
+
+/* Finalizar a O.S como venda gerencial (forma de pagamento + vendedor por item) */
+.os-dlg.fv-dlg { width: min(640px, calc(100vw - 24px)); }
+.fv-total { display: flex; align-items: baseline; justify-content: space-between; padding: 12px 14px; border-radius: 12px; background: var(--os-fill); }
+.fv-total b { font-size: 1.35rem; letter-spacing: -.02em; }
+.fv-pags { display: grid; gap: 8px; }
+.fv-linha { display: grid; grid-template-columns: minmax(0, 1fr) 9.5rem auto; gap: 8px; align-items: center; }
+.fv-linha .fv-info { grid-column: 1 / -1; margin-top: -4px; }
+.fv-resto { font-size: .85rem; font-weight: 600; padding: 8px 12px; border-radius: 10px; }
+.fv-resto.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.fv-resto.falta { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.fv-caixa { margin: 0; }
+.fv-vend summary { cursor: pointer; font-weight: 600; font-size: .9rem; padding: 4px 0 8px; }
+.fv-vend td { vertical-align: middle; }
+.fv-vend td:last-child { width: 45%; }
+.fv-vend .sub { display: block; color: var(--muted); font-size: .75rem; }
+@media (max-width: 560px) { .fv-linha { grid-template-columns: 1fr 7.5rem auto; } }
+
+/* Venda ligada à O.S e O.S em etapa final ainda sem venda */
+.os-card .semv { margin-left: auto; font-size: .68rem; font-weight: 700; color: #b45309; white-space: nowrap; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, #f59e0b 16%, transparent); }
+.os-venda-tag { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 10px; font-size: .82rem; font-weight: 700;
+  color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); margin-right: 8px; white-space: nowrap; }
+.os-venda-box { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, transparent); border: 1px solid color-mix(in srgb, var(--ok) 25%, transparent); }
+.os-venda-box span { display: grid; gap: 2px; color: var(--text); }
+.os-venda-box small { color: var(--muted); font-size: .74rem; font-weight: 500; }

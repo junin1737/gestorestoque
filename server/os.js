@@ -290,6 +290,9 @@ async function ensureOsSchema(db) {
     if (!(await columnExists(db, 'GESTOR_OS', 'ID_BUSCADOR'))) await query(db, 'ALTER TABLE GESTOR_OS ADD ID_BUSCADOR INTEGER');
     if (!(await columnExists(db, 'GESTOR_OS', 'ID_ENTREGADOR'))) await query(db, 'ALTER TABLE GESTOR_OS ADD ID_ENTREGADOR INTEGER');
     if (!(await columnExists(db, 'GESTOR_OS', 'CANCELADA'))) await query(db, 'ALTER TABLE GESTOR_OS ADD CANCELADA CHAR(1)');
+    // Venda gerencial gravada direto pela O.S (os-venda.js) e vendedor da comissão por item.
+    if (!(await columnExists(db, 'GESTOR_OS', 'ID_NFVENDA'))) await query(db, 'ALTER TABLE GESTOR_OS ADD ID_NFVENDA INTEGER');
+    if (!(await columnExists(db, 'GESTOR_OS_ITEM', 'ID_VENDEDOR'))) await query(db, 'ALTER TABLE GESTOR_OS_ITEM ADD ID_VENDEDOR INTEGER');
   }
   if (tabelas.has('GESTOR_OS_SOLUCAO') || criou) {
     const novaCategoria = !(await columnExists(db, 'GESTOR_OS_SOLUCAO', 'ID_CATEGORIA'));
@@ -1584,6 +1587,7 @@ function mapItem(r) {
     rateio_desc: num(r.RATEIO_DESC),
     rateio_acres: num(r.RATEIO_ACRES),
     total: num(r.TOTAL),
+    id_vendedor: num(r.ID_VENDEDOR) || null,
   };
 }
 
@@ -1640,6 +1644,7 @@ function mapOs(r, funcs, statuses) {
     deslocamento: num(r.DESLOCAMENTO),
     total: num(r.TOTAL),
     id_pedido: num(r.ID_PEDIDO) || null,
+    id_nfvenda: num(r.ID_NFVENDA) || null,
     enviado_em: dataHoraBr(r.DT_ENVIO),
     perfil: txt(r.PERFIL),
     usuario: txt(r.USUARIO),
@@ -1766,7 +1771,9 @@ async function listar(filtros = {}) {
     }
     const sqlQuadro = (trechos) => `
       SELECT FIRST 600 O.ID_OS, O.DT_EMISSAO, O.TIPO, O.MODALIDADE, O.ID_STATUS, O.ID_TECNICO, O.QUEM_TROUXE,
-             O.EQUIPAMENTO, O.DEFEITO, O.OBS, O.DT_PREVISAO, O.DT_ENTREGA, O.ORDEM, O.ID_CLIENTE, O.CLI_NOME, O.ID_PEDIDO, O.TOTAL, O.CANCELADA,`;
+             O.EQUIPAMENTO, O.DEFEITO, O.OBS, O.DT_PREVISAO, O.DT_ENTREGA, O.ORDEM, O.ID_CLIENTE, O.CLI_NOME, O.ID_PEDIDO, O.TOTAL, O.CANCELADA,
+             O.ID_NFVENDA, (SELECT MAX(V.ID_NFVENDA) FROM TB_PED_VENDA_ITEM I JOIN TB_PED_VENDA_NFVENDA N ON N.ID_ITEMPED = I.ID_ITEMPED
+               JOIN TB_NFV_ITEM V ON V.ID_NFVITEM = N.ID_NFVITEM WHERE I.ID_PEDIDO = O.ID_PEDIDO) AS VENDA_PED,`;
     let rows;
     try {
       rows = await query(db, `${sqlQuadro(where)}
@@ -1814,7 +1821,9 @@ async function listar(filtros = {}) {
         // Sincronizado: o pedido é o condicional desta O.S, não uma venda já enviada.
         condicional: lerSincronizarOsCond() && os.id_pedido ? os.id_pedido : null,
         cancelada: os.cancelada,
-        importada: txt(r.IMPORTADA) === 'S',
+        importada: txt(r.IMPORTADA) === 'S' || !!os.id_nfvenda,
+        id_nfvenda: os.id_nfvenda,
+        venda: os.id_nfvenda || num(r.VENDA_PED) || null,
       };
     });
     return {
@@ -2060,9 +2069,30 @@ async function lerOs(db, id) {
     if (cli) os.cliente.observacao = cli.observacao;
   }
   await preencherCategoria(db, os);
-  os.importada = os.id_pedido ? await require('./condicionais').pedidoImportado(db, os.id_pedido) : false;
+  os.importada = os.id_nfvenda ? true : (os.id_pedido ? await require('./condicionais').pedidoImportado(db, os.id_pedido) : false);
+  os.venda = os.importada ? await vendaLigada(db, os) : null;
   os.condicional = lerSincronizarOsCond() && os.id_pedido ? os.id_pedido : null;
   return os;
+}
+
+/**
+ * A venda ligada à O.S: a GR gravada pelo Gestor (ID_NFVENDA) ou a que o Clipp fez ao importar o pedido.
+ * Depois de convertida em NFC-e/NF-e no Clipp, o modelo e o número da nota aparecem junto.
+ */
+async function vendaLigada(db, os) {
+  let id = num(os.id_nfvenda);
+  if (!id && os.id_pedido && hasTable('TB_PED_VENDA_NFVENDA')) {
+    const r = await query(db, `
+      SELECT FIRST 1 V.ID_NFVENDA FROM TB_PED_VENDA_ITEM I
+      JOIN TB_PED_VENDA_NFVENDA N ON N.ID_ITEMPED = I.ID_ITEMPED
+      JOIN TB_NFV_ITEM V ON V.ID_NFVITEM = N.ID_NFVITEM
+      WHERE I.ID_PEDIDO = ? ORDER BY V.ID_NFVENDA DESC`, [num(os.id_pedido)]);
+    id = num(r[0]?.ID_NFVENDA);
+  }
+  if (!id) return null;
+  const v = (await query(db, 'SELECT ID_NFVENDA, NF_NUMERO, NF_MODELO, DT_SAIDA FROM TB_NFVENDA WHERE ID_NFVENDA = ?', [id]))[0];
+  if (!v) return { id, modelo: '', numero: 0, data: '' };
+  return { id, modelo: txt(v.NF_MODELO), numero: num(v.NF_NUMERO), data: dataHoraBr(v.DT_SAIDA).slice(0, 10) };
 }
 
 async function detalhe(id) {
@@ -2103,6 +2133,7 @@ function lerItensEntrada(lista) {
       vlr_unit: vlr,
       desc_item: Math.min(bruto, Math.max(0, r2(it.desc_item))),
       acres_item: Math.max(0, r2(it.acres_item)),
+      id_vendedor: num(it.id_vendedor) || null,
     };
   }).filter((it) => it.id_identificador > 0 && it.qtd > 0);
 }
@@ -2303,10 +2334,10 @@ async function salvar(body, usuario, opcoes = {}) {
           await query(tx, `
             INSERT INTO GESTOR_OS_ITEM (
               ID_ITEM, ID_OS, SEQ, ID_IDENTIFICADOR, DESCRICAO, TIPO, UNIDADE, QTD, VLR_UNIT,
-              DESC_ITEM, ACRES_ITEM, RATEIO_DESC, RATEIO_ACRES, TOTAL
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+              DESC_ITEM, ACRES_ITEM, RATEIO_DESC, RATEIO_ACRES, TOTAL, ID_VENDEDOR
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
             idItem, codigo, it.seq, it.id_identificador, it.descricao, it.tipo, it.unidade, it.qtd, it.vlr_unit,
-            it.desc_item, it.acres_item, it.rateio_desc, it.rateio_acres, it.total,
+            it.desc_item, it.acres_item, it.rateio_desc, it.rateio_acres, it.total, num(it.id_vendedor) || null,
           ]);
         }
         if (importada) {

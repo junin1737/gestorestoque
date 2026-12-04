@@ -16,18 +16,29 @@ let dashAba = '';
 let dashUltimo = null;
 let dashCartao = null;
 let dashRedesenho = 0;
+let dashAbasPadrao = [];
+
+/** Rank de Vendedores: aba do Dashboard, só com a permissão marcada (inclusive no supervisor). */
+function temRank() {
+  const v = state.usuario?.permissoes?.rank_vendedores?.acesso;
+  return (v === true || v === 'true' || v === 1) && !state.usuario?.contador && !!window.Financeiro?.onRank;
+}
 
 function dashPerfis() {
   const p = state.usuario?.permissoes || {};
-  return PERFIS_DASH.filter((item) => {
+  const lista = PERFIS_DASH.filter((item) => {
     if (p[item.chave]?.acesso !== true) return false;
     if (item.perfil === 'MT_ENTRADAS' && !state.pacoteEntrada) return false;
     if (item.perfil === 'CONTADOR_ACESSA' && !state.contadorVinculado && !state.usuario?.contador) return false;
     return true;
   }).map((item) => item.perfil);
+  // Sem o Dashboard padrão, o Rank aparece sozinho como um dashboard.
+  if (temRank() && !lista.includes('PADRAO')) lista.push('RANK');
+  return lista;
 }
 
 function dashTitulo(perfil) {
+  if (perfil === 'RANK') return 'Rank de Vendedores';
   return PERFIS_DASH.find((item) => item.perfil === perfil)?.titulo || 'Dashboard';
 }
 
@@ -201,7 +212,7 @@ function htmlFiltros(perfil) {
 
 /* ---------- Dashboard padrão: Resumo, Vendas e Financeiro ---------- */
 
-const ROTULO_ABA = { manage: 'Manage', resumo: 'Resumo', vendas: 'Vendas', servicos: 'Serviços', financeiro: 'Financeiro' };
+const ROTULO_ABA = { manage: 'Manage', resumo: 'Resumo', vendas: 'Vendas', servicos: 'Serviços', financeiro: 'Financeiro', rank: 'Rank de Vendedores' };
 /* Primeira cor é a do tema (logo); as demais são fixas e validadas para daltonismo. */
 const CORES_SERIE = ['var(--d-acc)', '#eb6834', '#1baf7a', '#eda100', '#6250d6', '#e87ba4'];
 const LINHAS_VISIVEIS = 8;
@@ -256,7 +267,8 @@ function quantidade(qtd, unidade) {
 }
 
 function htmlAbas(dados) {
-  const abas = dados?.abas || [];
+  const abas = [...(dados?.abas || [])];
+  if (dados?.perfil === 'PADRAO' && temRank() && !abas.includes('rank')) abas.push('rank');
   if (abas.length < 2) return '';
   return `<div class="dash-abas" role="tablist">${abas.map((aba) => `
     <button type="button" role="tab" aria-selected="${dados.aba === aba}" class="${dados.aba === aba ? 'ativa' : ''}" data-aba="${aba}">${esc(ROTULO_ABA[aba] || aba)}</button>`).join('')}</div>`;
@@ -791,9 +803,25 @@ function rolarSecao() {
   if (alvo && dashSecao !== 'resumo') alvo.scrollIntoView({ block: 'start' });
 }
 
+/** Aba Rank: desenhada pelo Financeiro, atualiza sozinha e não entra no cache do dashboard. */
+function mostrarRankNoDash(corpo) {
+  dashGeracao += 1;
+  dashCacheChave = '';
+  dashCacheHtml = '';
+  const abas = dashPerfil === 'PADRAO' ? htmlAbas({ perfil: 'PADRAO', abas: dashAbasPadrao.length ? dashAbasPadrao : ['resumo'], aba: 'rank' }) : '';
+  corpo.innerHTML = `<div class="dash">${abas}<div id="dash-rank"></div></div>`;
+  ligarFiltros();
+  window.Financeiro.onRank(document.getElementById('dash-rank'));
+}
+
 async function carregarDash() {
   const corpo = document.getElementById('dash-corpo');
   if (!corpo) return;
+  if (dashPerfil === 'RANK' || (dashAba === 'rank' && dashPerfil === 'PADRAO' && temRank())) {
+    mostrarRankNoDash(corpo);
+    return;
+  }
+  if (dashAba === 'rank') dashAba = '';
   const params = queryDash();
   const chave = `${dashPerfil}?${params.toString()}`;
   if (chave === dashCacheChave && dashCacheHtml) {
@@ -815,6 +843,7 @@ async function carregarDash() {
     return;
   }
   if (res.aba) dashAba = res.aba;
+  if (res.perfil === 'PADRAO' && Array.isArray(res.abas)) dashAbasPadrao = res.abas;
   dashUltimo = res;
   const conteudo = htmlFiltros(dashPerfil) + htmlConteudo(res);
   corpo.innerHTML = res.perfil === 'PADRAO' ? `<div class="dash">${conteudo}</div>` : conteudo;

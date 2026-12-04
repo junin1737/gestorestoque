@@ -133,6 +133,9 @@ router.post('/os/:id/status', rota((req) => os.mudarStatus(req.params.id, req.bo
 router.post('/os/:id/tecnico', rota((req) => os.vincularTecnico(req.params.id, req.body?.id_tecnico, usuario(req))));
 router.post('/os/:id/entregador', rota((req) => os.trocarEntregador(req.params.id, req.body?.id_colaborador, usuario(req))));
 router.post('/os/:id/enviar-venda', rota((req) => os.enviarParaVenda(req.params.id, usuario(req))));
+// Finalizar direto como venda gerencial (parâmetro do Financeiro). Pagamento obrigatório.
+router.get('/os/venda/opcoes', rota((req) => require('./os-venda').opcoes(req.query.cliente)));
+router.post('/os/:id/finalizar-venda', rota((req) => require('./os-venda').finalizar(req.params.id, req.body, usuario(req))));
 router.post('/os/:id/cancelar', rota((req) => os.cancelar(req.params.id, usuario(req))));
 router.get('/os/:id/nfse', rota((req) => nfse.consultar(req.params.id)));
 router.post('/os/:id/nfse', rota((req) => nfse.emitir(req.params.id, usuario(req))));

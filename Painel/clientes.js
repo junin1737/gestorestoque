@@ -658,6 +658,7 @@ const Clientes = (() => {
     setVal('cli-email-adic', c.email_adic);
     setVal('cli-contato', c.contato);
     setVal('cli-limite', c.limite ? numero(c.limite) : '');
+    setVal('cli-analisa-limite', c.analisa_limite ? 'S' : 'N');
     const dia = $('#cli-dia-vencto');
     if (dia) {
       dia.innerHTML = '<option value="">—</option>' + Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
@@ -753,6 +754,7 @@ const Clientes = (() => {
       email_nfe: v('cli-email-nfe'),
       email_adic: v('cli-email-adic'),
       limite: v('cli-limite'),
+      analisa_limite: v('cli-analisa-limite') === 'S',
       dia_vencto: v('cli-dia-vencto'),
       produtor_rural: v('cli-produtor') === 'S',
       cep: v('cli-cep'),

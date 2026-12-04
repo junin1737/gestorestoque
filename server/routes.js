@@ -62,6 +62,7 @@ const router = express.Router();
 router.use(require('./dashboard-http'));
 router.use(require('./os-http'));
 router.use(require('./desktop-http'));
+router.use(require('./financeiro-http'));
 const { exigirModulo } = auth;
 
 /** NF-e de demonstração (mock) só para treinamento — nunca em base de cliente por padrão. */
@@ -2104,7 +2105,7 @@ router.put('/estoque/:idIdentificador', exigirModulo('estoque', 'importacao'), a
 
 function segundosHora(hora) {
   if (hora instanceof Date && !Number.isNaN(hora.getTime())) {
-    return hora.getUTCHours() * 3600 + hora.getUTCMinutes() * 60 + hora.getUTCSeconds();
+    return hora.getHours() * 3600 + hora.getMinutes() * 60 + hora.getSeconds();
   }
   const m = String(hora || '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (!m) return null;

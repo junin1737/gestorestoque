@@ -170,6 +170,10 @@ function sendPainelHtml(res, filename, req) {
   } else {
     html = html.replace(/<html\b/i, `<html data-edicao="${EDICAO}"`);
   }
+  // Relógio da máquina do Gestor para as telas (hora.js): quem entra pelo celular vê a hora da loja.
+  const relogio = JSON.stringify(require('./datetime').relogioParaTela());
+  html = html.replace(/<script src="hora.js/i, `<script>window.__RELOGIO_SERVIDOR__=${relogio};</script>
+  <script src="hora.js`);
   const acesso = req && viaTunel(req) ? 'online' : 'local';
   if (/data-acesso=/.test(html)) {
     html = html.replace(/data-acesso="[^"]*"/, `data-acesso="${acesso}"`);

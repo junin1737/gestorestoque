@@ -256,7 +256,8 @@ const Servicos = (() => {
   }
 
   async function carregarQuadro() {
-    const res = await api(`/os?${queryFiltros()}`);
+    const [res, venda] = await Promise.all([api(`/os?${queryFiltros()}`), st.vendaGr === undefined ? api('/os/venda/opcoes') : Promise.resolve(null)]);
+    if (venda) st.vendaGr = venda.ok ? venda : null;
     if (!res.ok) {
       raizEl().innerHTML = `<div class="os">${abasHtml()}<p class="os-vazio">${esc(res.error || 'Não foi possível abrir as O.S.')}</p></div>`;
       return;
@@ -294,8 +295,23 @@ const Servicos = (() => {
       <div class="eq">${ic('monitor', 'p')}<span>${esc(o.equipamento || o.defeito || o.obs || '')}</span></div>
       ${o.equipamento && (o.defeito || o.obs) ? `<div class="eq"><span>${esc(o.defeito || o.obs)}</span></div>` : ''}
       <div class="l3">${tec}${o.previsao ? `<span class="prev">${ic('cal', 'p')}${o.atrasada ? 'Venceu ' : ''}${diaMes(o.previsao)}</span>` : '<span class="prev">sem previsão</span>'}
-        ${o.cancelada ? '<span class="canc">Cancelada</span>' : (o.condicional ? `<span class="env" title="Ligada ao condicional ${o.condicional}">condicional ${o.condicional}</span>` : (o.enviada ? '<span class="env" title="Já está na venda gerencial">na venda</span>' : ''))}</div>
+        ${o.cancelada ? '<span class="canc">Cancelada</span>' : o.venda ? `<span class="env" title="Venda ${o.venda} ligada a esta O.S">venda ${o.venda}</span>` : semVenda(o) ? '<span class="semv" title="Etapa final sem venda ligada. Use o menu para finalizar como venda.">sem venda</span>' : (o.condicional ? `<span class="env" title="Ligada ao condicional ${o.condicional}">condicional ${o.condicional}</span>` : (o.enviada ? '<span class="env" title="Já está na venda gerencial">na venda</span>' : ''))}</div>
     </article>`;
+  }
+
+  /** O.S em etapa final, sem venda ligada (ex.: migradas de outra base): ainda pode virar venda. */
+  function semVenda(o) {
+    if (!st.vendaGr?.ativo || !o || o.cancelada || o.importada || o.venda) return false;
+    const t = tipoEtapa(statusDe(o.id_status));
+    return t === 'finalizada' || t === 'entregando' || t === 'concluido';
+  }
+
+  /** "Venda gerencial 14" ou, depois de convertida no Clipp, "NFC-e 123 · venda 14". */
+  function rotuloVenda(v) {
+    if (!v?.id) return '';
+    const mod = String(v.modelo || '').trim();
+    const nota = mod === '65' ? 'NFC-e' : mod === '55' ? 'NF-e' : '';
+    return nota && v.numero ? `${nota} ${v.numero} · venda ${v.id}` : `Venda gerencial ${v.id}`;
   }
 
   function renderQuadro() {
@@ -616,9 +632,14 @@ const Servicos = (() => {
   }
 
   async function oferecerConclusao(id, enviada) {
-    if (enviada) return;
+    if (enviada && !st.vendaGr?.ativo) return;
     if (st.view === 'os' && st.os?.id === id && !(st.os.itens || []).length) {
       msg('Informe ao menos um produto ou serviço para finalizar. O valor pode ser zero.');
+      return;
+    }
+    if (st.vendaGr?.ativo) {
+      const ok = await confirmar('Finalizar como venda?', 'A O.S vira uma venda gerencial no Clipp: baixa o estoque e lança o pagamento no financeiro.', { sim: 'Finalizar como venda', nao: 'Agora não', icone: 'venda' });
+      if (ok) await finalizarVenda(id);
       return;
     }
     const ok = await confirmar('Concluir serviço?', 'A O.S vira um pedido para o Clipp importar na venda. Os produtos ficam reservados e os itens não podem mais ser alterados.', { sim: 'Concluir serviço', nao: 'Agora não', icone: 'venda' });
@@ -713,7 +734,9 @@ const Servicos = (() => {
       : '';
     const tecs = `<p>Técnico</p>${st.dados.tecnicos.map((t) => `<button type="button" role="menuitem" data-tec="${t.id}" class="${t.id === o.id_tecnico ? 'on' : ''}"><span class="os-av" style="width:22px;height:22px">${esc(t.iniciais)}</span>${esc(t.nome)}</button>`).join('') || '<p style="text-transform:none;font-weight:500">Nenhum técnico. Marque a função Técnico no cadastro de funcionários.</p>'}
       ${o.id_tecnico ? '<button type="button" role="menuitem" data-tec="0">Remover técnico</button>' : ''}`;
-    m.innerHTML = status + tecs;
+    const vender = st.vendaGr?.ativo && !o.importada && !o.cancelada && !o.venda
+      ? `<p>Venda</p><button type="button" role="menuitem" data-vender="1">${ic('venda', 'p')}Finalizar como venda</button>` : '';
+    m.innerHTML = status + tecs + vender;
     document.body.appendChild(m);
     const b = ancora.getBoundingClientRect();
     const larg = m.offsetWidth;
@@ -725,7 +748,9 @@ const Servicos = (() => {
       if (!bt) return;
       e.stopPropagation();
       fecharMenu();
-      if (bt.dataset.st) {
+      if (bt.dataset.vender) {
+        await finalizarVenda(id);
+      } else if (bt.dataset.st) {
         const ids = st.dados.os.filter((x) => x.id_status === Number(bt.dataset.st) && x.id !== id).sort((a, c) => a.ordem - c.ordem).map((x) => x.id);
         ids.push(id);
         await moverCard(id, Number(bt.dataset.st), ids);
@@ -788,8 +813,20 @@ const Servicos = (() => {
       const res = await api('/os?status=-1');
       if (res.ok) { st.statuses = res.statuses; st.tecnicos = res.tecnicos; }
     }
-    const cfg = await api('/os/config');
+    const [cfg, venda] = await Promise.all([api('/os/config'), api('/os/venda/opcoes')]);
     if (cfg.ok) st.limites = cfg.limites;
+    // Finalizar como venda gerencial (parâmetro do Financeiro): formas de pagamento e vendedores da comissão.
+    st.vendaGr = venda.ok ? venda : null;
+  }
+
+  function nomeVendedor(id) {
+    const f = (st.vendaGr?.funcionarios || []).find((x) => Number(x.id) === Number(id));
+    return f ? f.nome : '';
+  }
+
+  function opcoesVendedor(selecionado) {
+    const lista = st.vendaGr?.funcionarios || [];
+    return lista.map((f) => `<option value="${f.id}" ${Number(f.id) === Number(selecionado) ? 'selected' : ''}>${esc(f.nome)}</option>`).join('');
   }
 
   async function abrirOs(id) {
@@ -876,6 +913,7 @@ const Servicos = (() => {
     raizEl().innerHTML = `<div class="os">
       <div class="os-topo"><button type="button" class="ob ghost" data-os-voltar>${ic('esq', 'p')}Quadro</button><span class="os-esp"></span>
         ${o.cancelada ? `<span class="os-cancelada-tag">${ic('x', 'p')}Cancelada</span>` : ''}
+        ${o.venda ? `<span class="os-venda-tag">${ic('venda', 'p')}${esc(rotuloVenda(o.venda))}${o.venda.data ? ` · ${esc(o.venda.data)}` : ''}</span>` : ''}
         ${o.importada ? `<span class="os-travada">${ic('cadeado', 'p')}Importada na venda. O cliente desta O.S pode ser trocado. Produto e serviço ainda podem ser incluídos. A venda já feita não muda.</span>` : (o.condicional ? `<span class="os-travada">${ic('venda', 'p')}Ligada ao condicional ${o.condicional} · os itens são alterados lá</span>` : (tr ? `<span class="os-travada">${ic('venda', 'p')}Na venda gerencial · pedido ${o.id_pedido}</span>` : ''))}</div>
       <div class="os-edit"><div>${cab}${cli}${eq}<section class="os-grupo" id="os-itens"></section><section class="os-grupo" id="os-totais"></section></div>
       <aside class="os-lateral" style="display:grid;gap:14px" id="os-lateral"></aside></div></div>`;
@@ -895,8 +933,9 @@ const Servicos = (() => {
     const sel = lista.some((x) => x.i === st.itemSel);
     const linhas = lista.map(({ it, i }) => {
       const ajuste = r2(Number(it.acres_item || 0) + Number(it.rateio_acres || 0) - Number(it.desc_item || 0) - Number(it.rateio_desc || 0));
+      const vend = st.vendaGr?.ativo ? nomeVendedor(it.id_vendedor || o.id_tecnico) : '';
       return `<tr data-item="${i}" class="${i === st.itemSel ? 'sel' : ''}"><td class="os-legenda">${it.id_identificador}</td>
-        <td><b style="font-weight:600">${esc(it.descricao)}</b>${it.tipo === 'S' ? '<span class="sub">Serviço</span>' : `<span class="sub">${esc(it.unidade || 'UN')}</span>`}</td>
+        <td><b style="font-weight:600">${esc(it.descricao)}</b>${it.tipo === 'S' ? '<span class="sub">Serviço</span>' : `<span class="sub">${esc(it.unidade || 'UN')}</span>`}${vend ? `<span class="sub" title="Vendedor da comissão">Comissão: ${esc(vend)}</span>` : ''}</td>
         ${it.tipo === 'P' ? `<td class="n">${qtdTxt(it.qtd)}</td>` : ''}<td class="n">${money(it.vlr_unit)}</td>
         <td class="n os-legenda">${ajuste ? `${ajuste < 0 ? '− ' : '+ '}${money(Math.abs(ajuste))}` : '—'}</td><td class="n"><b>${money(it.total)}</b></td></tr>`;
     }).join('');
@@ -949,7 +988,11 @@ const Servicos = (() => {
         <button type="button" class="ob" data-os-imprimir ${o.id ? '' : 'disabled'}>${ic('impressora', 'p')}Imprimir</button>
         <button type="button" class="ob" data-os-hist ${o.id ? '' : 'disabled'}>${ic('impressora', 'p')}Imprimir histórico</button>
         <button type="button" class="ob" data-os-whats ${o.id ? '' : 'disabled'}>${ic('whats', 'p')}WhatsApp</button>
-        ${tr || o.importada || o.cancelada ? '' : `<button type="button" class="ob largo" data-os-venda ${o.id && o.itens.length ? '' : 'disabled'} title="Grava o pedido para o Clipp concluir a venda">${ic('venda', 'p')}Concluir serviço</button>`}
+        ${o.venda ? `<div class="os-venda-box">${ic('venda', 'p')}<span><b>${esc(rotuloVenda(o.venda))}</b><small>${o.id_nfvenda ? 'Gravada pela O.S no Gestor' : 'Importada no Clipp'}${o.venda.data ? ` em ${esc(o.venda.data)}` : ''}</small></span></div>`
+          : (st.vendaGr?.ativo && o.id && !o.cancelada && !o.importada ? '<p class="os-legenda" style="margin:0">Sem venda ligada.</p>' : '')}
+        ${(tr && !(st.vendaGr?.ativo && o.id_pedido && !o.importada)) || o.importada || o.cancelada ? '' : (st.vendaGr?.ativo
+          ? `<button type="button" class="ob largo pri" data-os-venda ${o.id && o.itens.length ? '' : 'disabled'} title="Grava a venda gerencial com pagamento, baixa o estoque e lança no financeiro">${ic('venda', 'p')}Finalizar como venda</button>`
+          : `<button type="button" class="ob largo" data-os-venda ${o.id && o.itens.length ? '' : 'disabled'} title="Grava o pedido para o Clipp concluir a venda">${ic('venda', 'p')}Concluir serviço</button>`)}
         ${o.id && !o.cancelada && !o.importada ? `<button type="button" class="ob perigo" data-os-cancelar>${ic('x', 'p')}Cancelar O.S</button>` : ''}
       </div>
       ${o.id ? `<section class="os-grupo"><header><h2>Histórico</h2></header><div class="corpo"><div class="os-hist">${hist || '<span class="os-legenda">Sem registros</span>'}</div></div></section>` : ''}`;
@@ -1569,6 +1612,7 @@ const Servicos = (() => {
           <div class="os-campo"><span style="display:flex;align-items:center;gap:6px">Desconto<span class="os-esp"></span><span class="os-modo" data-modo="desc"><button type="button" data-m="v" class="on">R$</button><button type="button" data-m="p">%</button></span></span><input class="oc num" id="it-desc" inputmode="decimal" value="${esc(moedaCampo(editando?.desc_item))}" /></div>
           <div class="os-campo"><span style="display:flex;align-items:center;gap:6px">Acréscimo<span class="os-esp"></span><span class="os-modo" data-modo="acres"><button type="button" data-m="v" class="on">R$</button><button type="button" data-m="p">%</button></span></span><input class="oc num" id="it-acres" inputmode="decimal" value="${esc(moedaCampo(editando?.acres_item))}" /></div>
         </div>
+        ${st.vendaGr?.ativo && (st.vendaGr.funcionarios || []).length ? `<div class="os-campo"><label for="it-vend">Vendedor da comissão</label><select class="oc" id="it-vend">${opcoesVendedor(editando?.id_vendedor || st.os?.id_tecnico || 0)}</select></div>` : ''}
         <div class="os-total-item"><span class="os-legenda">Total do ${nomeTipo}</span><b id="it-total">${money(0)}</b></div>
         <div class="os-erro" id="it-erro"></div>
       </div>
@@ -1670,6 +1714,7 @@ const Servicos = (() => {
             vlr_unit: v.vlr,
             desc_item: v.desc,
             acres_item: v.acres,
+            id_vendedor: $('#it-vend', dlg) ? Number($('#it-vend', dlg).value) : (editando?.id_vendedor || null),
           });
         });
         atualizar();
@@ -1740,7 +1785,7 @@ const Servicos = (() => {
     $('[data-os-imprimir]', lat)?.addEventListener('click', () => janelaImprimir(st.os.id, modeloImpressao(st.os), { titulo: `Imprimir O.S ${st.os.id}`, semWhats: true }));
     $('[data-os-hist]', lat)?.addEventListener('click', () => imprimir(st.os.id, 'a4', 'historico'));
     $('[data-os-whats]', lat)?.addEventListener('click', () => janelaWhats(st.os.id, modeloImpressao(st.os)));
-    $('[data-os-venda]', lat)?.addEventListener('click', enviarVenda);
+    $('[data-os-venda]', lat)?.addEventListener('click', () => enviarVenda());
     $('[data-os-cancelar]', lat)?.addEventListener('click', cancelarOs);
   }
 
@@ -1781,7 +1826,7 @@ const Servicos = (() => {
       equipamento: o.equipamento, defeito: o.defeito, autorizacao: o.autorizacao, autor_status: o.autor_status, id_autor_contato: o.id_autor_contato || null, solucao: o.solucao, obs: o.obs, previsao: o.previsao, entrega: o.entrega,
       id_categoria: o.id_categoria, id_subcategoria: o.id_subcategoria, id_colaborador: o.id_colaborador_pendente || null, na_empresa: !!o.na_empresa,
       id_cliente: o.id_cliente, desc_geral: o.desc_geral, acres_geral: o.acres_geral, frete: o.frete, deslocamento: o.deslocamento,
-      itens: o.itens.map((it) => ({ id_identificador: it.id_identificador, descricao: it.descricao, tipo: it.tipo, unidade: it.unidade, qtd: it.qtd, vlr_unit: it.vlr_unit, desc_item: it.desc_item, acres_item: it.acres_item })),
+      itens: o.itens.map((it) => ({ id_identificador: it.id_identificador, descricao: it.descricao, tipo: it.tipo, unidade: it.unidade, qtd: it.qtd, vlr_unit: it.vlr_unit, desc_item: it.desc_item, acres_item: it.acres_item, id_vendedor: it.id_vendedor || null })),
       liberacoes: st.liberacoes,
     };
     const res = await api(eraNova ? '/os' : `/os/${o.id}`, { method: 'POST', body });
@@ -1907,6 +1952,10 @@ const Servicos = (() => {
   async function enviarVenda(idParam, jaConfirmado) {
     const id = Number(idParam) || st.os?.id;
     if (!id) return;
+    if (st.vendaGr?.ativo) {
+      await finalizarVenda(id);
+      return;
+    }
     if (st.view === 'os' && st.os?.id === id && !(st.os.itens || []).length) {
       msg('Informe ao menos um produto ou serviço para finalizar. O valor pode ser zero.');
       return;
@@ -1926,6 +1975,130 @@ const Servicos = (() => {
       const d = await api(`/os/${id}`);
       if (d.ok) { st.os = d.os; renderOs(); }
     } else if (st.view === 'quadro') carregarQuadro();
+  }
+
+  function avisoCaixaFechado() {
+    return janela(`<div class="corpo"><div class="circ">${ic('alerta', 'g')}</div><h2>Caixa fechado</h2><p>Abra o caixa no PDV do Clipp e clique em Finalizar como venda de novo. A O.S continua como está.</p></div>
+      <footer><button type="button" data-fechar="ok">Entendi</button></footer>`, { classe: 'alerta' });
+  }
+
+  /**
+   * Finalizar como venda gerencial: forma de pagamento e parcelamento obrigatórios (pode dividir em mais de uma),
+   * e o vendedor da comissão de cada item (vem o técnico, dá para trocar).
+   */
+  async function finalizarVenda(idParam) {
+    const id = Number(idParam) || st.os?.id;
+    if (!id) return;
+    if (st.view === 'os' && st.sujo) { msg('Grave a O.S antes de finalizar.'); return; }
+    const det = await api(`/os/${id}`);
+    if (!det.ok) { msg(det.error || 'O.S não encontrada.'); return; }
+    const o = det.os;
+    // Lê de novo a cada clique: quem abriu o caixa no Clipp depois do aviso já consegue finalizar.
+    // Vem junto o crédito do cliente (limite, em aberto, disponível e se analisa o limite).
+    const fresco = await api(`/os/venda/opcoes?cliente=${encodeURIComponent(o.id_cliente || '')}`);
+    if (fresco.ok) st.vendaGr = fresco;
+    else if (!st.vendaGr) await garantirApoio();
+    const opcoes = st.vendaGr;
+    if (!opcoes?.ativo) { msg('O parâmetro de finalizar a O.S como venda está desligado.'); return; }
+    if (!opcoes.caixa_aberto) { await avisoCaixaFechado(); return; }
+    const credito = fresco.ok && fresco.credito?.analisa ? fresco.credito : null;
+    if (!(o.itens || []).length) { msg('Informe ao menos um produto ou serviço para finalizar. O valor pode ser zero.'); return; }
+    const total = Number(o.totais?.total || 0);
+    const parcelas = opcoes.parcelas || [];
+    if (!parcelas.length) { msg('Nenhuma forma de pagamento ativa. Configure em Configurações › Pagamentos.'); return; }
+    const grupos = new Map();
+    parcelas.forEach((p) => { if (!grupos.has(p.forma)) grupos.set(p.forma, []); grupos.get(p.forma).push(p); });
+    const opcoesParcela = (sel) => [...grupos.entries()].map(([forma, lista]) => `<optgroup label="${esc(forma)}">${lista.map((p) => `<option value="${p.id}" ${Number(sel) === p.id ? 'selected' : ''}>${esc(p.descricao)}${p.id_conta ? ' · recebe na conta' : ''}</option>`).join('')}</optgroup>`).join('');
+    const padrao = parcelas.find((p) => p.tipo === 'dinheiro') || parcelas[0];
+    const tecnico = o.id_tecnico || 0;
+    const linhasItens = (o.itens || []).map((it) => `<tr><td>${esc(it.descricao)}<span class="sub">${it.tipo === 'S' ? 'Serviço' : 'Produto'} · ${money(it.total)}</span></td>
+      <td><select class="oc" data-vend-item="${it.id}">${opcoesVendedor(it.id_vendedor || tecnico)}</select></td></tr>`).join('');
+    const resultado = await janela(`<header><span class="circ" style="background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)">${ic('venda')}</span><div><h2>Finalizar O.S ${id} como venda</h2><p>Venda gerencial no Clipp · ${esc(o.cliente?.nome || 'Consumidor')}</p></div><span class="os-esp"></span><button type="button" class="ob ico sm" data-fechar="" aria-label="Fechar">${ic('x', 'p')}</button></header>
+      <div class="corpo fv-corpo">
+        <div class="fv-total"><span class="os-legenda">Total da O.S</span><b>${money(total)}</b></div>
+        <div class="os-campo"><span>Pagamento&nbsp;<small class="os-legenda">(obrigatório)</small></span>
+          <div id="fv-pags" class="fv-pags"></div>
+          <button type="button" class="ob sm" id="fv-mais">${ic('mais', 'p')}Dividir em outra forma</button>
+        </div>
+        <div class="fv-resto" id="fv-resto"></div>
+        ${credito ? `<p class="os-legenda fv-limite" id="fv-limite">Este cliente tem o limite analisado. Limite ${money(credito.limite)} · em aberto ${money(credito.aberto)} · <b>disponível ${money(Math.max(0, credito.disponivel))}</b>. A prazo só cabe até o disponível.</p>` : ''}
+        <p class="os-legenda fv-caixa">A venda entra no caixa ${String(opcoes.caixa_aberto.pdv).padStart(3, '0')} do PDV, que está aberto. O dinheiro vai para o caixa diário no fechamento.</p>
+        ${(opcoes.funcionarios || []).length ? `<details class="fv-vend" open><summary>Vendedor da comissão de cada item</summary>
+          <table class="os-tabela"><tbody>${linhasItens}</tbody></table></details>` : ''}
+        <div class="os-erro" id="fv-erro"></div>
+      </div>
+      <footer><button type="button" class="ob" data-fechar="">Cancelar</button><button type="button" class="ob pri" id="fv-ok">${ic('venda', 'p')}Gravar venda</button></footer>`, {
+      classe: 'fv-dlg',
+      aoAbrir: (dlg, fechar) => {
+        const pags = [{ id_parcela: padrao.id, valor: total }];
+        const desenhar = () => {
+          $('#fv-pags', dlg).innerHTML = pags.map((p, i) => {
+            const par = parcelas.find((x) => x.id === Number(p.id_parcela));
+            const info = par && par.parcelas > 1 ? `${par.parcelas}x de ${money(Number(p.valor || 0) / par.parcelas)}` : '';
+            return `<div class="fv-linha" data-i="${i}"><select class="oc" data-campo="parcela">${opcoesParcela(p.id_parcela)}</select>
+              <input class="oc num" data-campo="valor" inputmode="decimal" value="${esc(moedaCampo(p.valor))}" aria-label="Valor" />
+              ${pags.length > 1 ? `<button type="button" class="ob ico sm" data-tirar="${i}" aria-label="Tirar">${ic('x', 'p')}</button>` : ''}
+              ${info ? `<small class="os-legenda fv-info">${esc(info)}</small>` : ''}</div>`;
+          }).join('');
+          atualizarResto();
+        };
+        const atualizarResto = () => {
+          const soma = Math.round(pags.reduce((s, p) => s + Number(p.valor || 0), 0) * 100) / 100;
+          const resto = Math.round((total - soma) * 100) / 100;
+          const el = $('#fv-resto', dlg);
+          el.className = `fv-resto${Math.abs(resto) < 0.005 ? ' ok' : ' falta'}`;
+          el.textContent = Math.abs(resto) < 0.005 ? 'Pagamento confere com o total.' : (resto > 0 ? `Falta lançar ${money(resto)}` : `Passou ${money(-resto)} do total`);
+          // Cliente com "Analisa limite": a parte a prazo não pode passar do disponível.
+          const prazo = Math.round(pags.filter((p) => parcelas.find((x) => x.id === Number(p.id_parcela))?.tipo === 'prazo').reduce((s, p) => s + Number(p.valor || 0), 0) * 100) / 100;
+          const estourou = !!credito && prazo > 0.005 && prazo - credito.disponivel > 0.005;
+          if (estourou) {
+            el.className = 'fv-resto falta';
+            el.textContent = `A prazo ${money(prazo)} passa do limite disponível (${money(Math.max(0, credito.disponivel))}). Receba o resto à vista, no PIX ou no cartão.`;
+          }
+          $('#fv-ok', dlg).disabled = Math.abs(resto) >= 0.005 || estourou;
+        };
+        $('#fv-pags', dlg).addEventListener('change', (e) => {
+          const linha = e.target.closest('[data-i]');
+          if (!linha) return;
+          const p = pags[Number(linha.dataset.i)];
+          if (e.target.dataset.campo === 'parcela') p.id_parcela = Number(e.target.value);
+          desenhar();
+        });
+        $('#fv-pags', dlg).addEventListener('input', (e) => {
+          const linha = e.target.closest('[data-i]');
+          if (!linha || e.target.dataset.campo !== 'valor') return;
+          pags[Number(linha.dataset.i)].valor = numTela(e.target.value);
+          atualizarResto();
+        });
+        $('#fv-pags', dlg).addEventListener('focusout', (e) => { if (e.target.dataset?.campo === 'valor') desenhar(); });
+        $('#fv-pags', dlg).addEventListener('click', (e) => {
+          const b = e.target.closest('[data-tirar]');
+          if (!b) return;
+          pags.splice(Number(b.dataset.tirar), 1);
+          desenhar();
+        });
+        $('#fv-mais', dlg).addEventListener('click', () => {
+          const soma = pags.reduce((s, p) => s + Number(p.valor || 0), 0);
+          const outra = parcelas.find((p) => !pags.some((x) => Number(x.id_parcela) === p.id)) || padrao;
+          pags.push({ id_parcela: outra.id, valor: Math.max(0, Math.round((total - soma) * 100) / 100) });
+          desenhar();
+        });
+        $('#fv-ok', dlg).addEventListener('click', () => {
+          const vendedores = {};
+          $$('[data-vend-item]', dlg).forEach((s) => { vendedores[s.dataset.vendItem] = Number(s.value); });
+          fechar({ pagamentos: pags.map((p) => ({ id_parcela: Number(p.id_parcela), valor: Number(p.valor || 0) })), vendedores });
+        });
+        desenhar();
+      },
+    });
+    if (!resultado || typeof resultado !== 'object') return;
+    const res = await api(`/os/${id}/finalizar-venda`, { method: 'POST', body: resultado });
+    if (!res.ok) { msg(res.error || 'Não foi possível gravar a venda.'); return; }
+    msg(`O.S ${id} finalizada: venda gerencial ${res.id_venda} gravada (${money(res.total)}). Para emitir a nota, converta a venda no Clipp.`);
+    st.sujo = false;
+    // Pergunta se imprime e volta para o quadro.
+    await janelaImprimir(id, 'fechamento', { titulo: `Venda gerencial ${res.id_venda} gravada`, texto: `O.S ${id} finalizada. Deseja imprimir?` });
+    irPara('quadro');
   }
 
   /* ================================================================== */

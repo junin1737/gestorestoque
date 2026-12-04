@@ -79,9 +79,18 @@ const MODULOS = {
     label: 'Serviços (O.S)',
     default: { acesso: false },
   },
+  financeiro: {
+    label: 'Financeiro',
+    default: { acesso: false },
+  },
+  rank_vendedores: {
+    label: 'Rank de Vendedores',
+    default: { acesso: false },
+  },
 };
 
-const CHAVES_DASHBOARD = ['dashboard_entradas', 'dashboard_contador', 'dashboard_padrao'];
+/** Liberado só quando marcado, inclusive no supervisor (o cliente decide se usa). */
+const CHAVES_DASHBOARD = ['dashboard_entradas', 'dashboard_contador', 'dashboard_padrao', 'rank_vendedores'];
 const PERFIL_DASHBOARD = {
   dashboard_entradas: 'MT_ENTRADAS',
   dashboard_contador: 'CONTADOR_ACESSA',
@@ -220,7 +229,7 @@ function perfisDashboard(u) {
       if (!acessoDashboard(u?.permissoes?.[k]?.acesso)) return false;
       if (k === 'dashboard_entradas' && !pacote) return false;
       if (k === 'dashboard_contador' && !contador && !u?.contador) return false;
-      return true;
+      return !!PERFIL_DASHBOARD[k];
     })
     .map((k) => PERFIL_DASHBOARD[k]);
 }

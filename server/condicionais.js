@@ -80,8 +80,9 @@ function dataBr(v) {
 function horaBr(v) {
   if (!v) return '';
   if (v instanceof Date) {
-    const h = String(v.getUTCHours()).padStart(2, '0');
-    const m = String(v.getUTCMinutes()).padStart(2, '0');
+    // O node-firebird monta o TIME no fuso do computador (1970-01-01 local): lê com os getters locais.
+    const h = String(v.getHours()).padStart(2, '0');
+    const m = String(v.getMinutes()).padStart(2, '0');
     return `${h}:${m}`;
   }
   const s = String(v);

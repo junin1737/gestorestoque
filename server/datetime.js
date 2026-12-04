@@ -4,41 +4,36 @@ function pad2(n) {
   return String(Math.trunc(Number(n) || 0)).padStart(2, '0');
 }
 
-/** Relógio civil de Brasília. Não segue o fuso configurado no Windows. */
-const FUSO_BRASILIA = 'America/Sao_Paulo';
-const DIAS_SEMANA = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+/**
+ * Relógio da máquina onde o Gestor roda: o mesmo que aparece no canto da tela do Windows.
+ * Não força fuso nenhum. Loja com o fuso do Windows errado e a hora acertada na mão grava a hora que o cliente vê.
+ */
+const FUSO_BRASILIA = 'America/Sao_Paulo'; // mantido só para quem ainda importa a constante
 
-function partesBrasilia(instante = new Date()) {
+function partesMaquina(instante = new Date()) {
   const data = instante instanceof Date ? instante : new Date(instante);
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: FUSO_BRASILIA,
-    hourCycle: 'h23',
-    weekday: 'short',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-  const p = {};
-  for (const parte of fmt.formatToParts(data)) {
-    if (parte.type !== 'literal') p[parte.type] = parte.value;
-  }
-  let h = Number(p.hour);
-  if (h === 24) h = 0;
   return {
-    y: Number(p.year),
-    m: Number(p.month),
-    d: Number(p.day),
-    h,
-    min: Number(p.minute),
-    s: Number(p.second),
-    diaSemana: DIAS_SEMANA[p.weekday] ?? 0,
+    y: data.getFullYear(),
+    m: data.getMonth() + 1,
+    d: data.getDate(),
+    h: data.getHours(),
+    min: data.getMinutes(),
+    s: data.getSeconds(),
+    diaSemana: data.getDay(),
   };
 }
 
-/** Data/hora de Brasília no momento da gravação. */
+/** Nome antigo: hoje devolve o relógio da máquina. */
+const partesBrasilia = partesMaquina;
+
+/** Relógio da máquina para as telas (que podem estar num celular pelo túnel, com outro fuso). */
+function relogioParaTela() {
+  const agora = new Date();
+  const fuso = agora.getTimezoneOffset();
+  return { parede: agora.getTime() - fuso * 60000, fuso };
+}
+
+/** Data/hora da máquina no momento da gravação. */
 function localNow(instante) {
   const p = partesBrasilia(instante);
   const y = p.y;
@@ -85,14 +80,8 @@ function extractTimeParts(hora) {
   if (hora == null || hora === '') return null;
 
   if (hora instanceof Date && !Number.isNaN(hora.getTime())) {
-    // TIME do Firebird costuma vir como 1970-01-01Txx:xx:xx.000Z
-    if (hora.getUTCFullYear() <= 1970 || hora.getFullYear() <= 1970) {
-      return {
-        h: hora.getUTCHours(),
-        m: hora.getUTCMinutes(),
-        s: hora.getUTCSeconds(),
-      };
-    }
+    // TIME e TIMESTAMP do Firebird: o node-firebird monta a data no fuso do computador, então vale a hora local.
+    // (Ler com getUTCHours somava 3 horas em toda máquina no horário de Brasília.)
     return {
       h: hora.getHours(),
       m: hora.getMinutes(),
@@ -102,7 +91,13 @@ function extractTimeParts(hora) {
 
   const s = String(hora).trim();
 
-  // ISO com T: 1970-01-01T10:50:35.000Z
+  // Data/hora que passou por JSON (1970-01-01T13:50:35.000Z): volta para a hora local do computador.
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(s)) {
+    const d = new Date(s);
+    if (!Number.isNaN(d.getTime())) return { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds() };
+  }
+
+  // ISO com T: 1970-01-01T10:50:35
   let match = s.match(/T(\d{2}):(\d{2}):(\d{2})/i);
   if (match) return { h: +match[1], m: +match[2], s: +match[3] };
 
@@ -198,6 +193,8 @@ module.exports = {
   pad2,
   FUSO_BRASILIA,
   partesBrasilia,
+  partesMaquina,
+  relogioParaTela,
   localNow,
   isoHoje,
   somarDias,

@@ -475,6 +475,11 @@ function temAcesso(u, ...modulos) {
     if (u.supervisor || u.mtEntradas) return true;
     return v === true || v === 'true' || v === 1;
   }
+  // Rank de vendedores: só quando marcado, inclusive no supervisor (o cliente decide se usa).
+  if (modulos.length === 1 && modulos[0] === 'rank_vendedores') {
+    const v = u.permissoes?.rank_vendedores?.acesso;
+    return v === true || v === 'true' || v === 1;
+  }
   if (u.supervisor) return true;
   return modulos.some((m) => !!u.permissoes?.[m]?.acesso);
 }

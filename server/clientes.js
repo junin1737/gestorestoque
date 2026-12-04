@@ -314,6 +314,7 @@ function mapDetalhe(r, enderecos, contatos, referencias) {
     id: Number(r.ID_CLIENTE),
     nome: String(r.NOME || '').trim(),
     apelido: String(r.APELIDO || '').trim(),
+    analisa_limite: String(r.ANALISA_LIMITE || '').trim() === 'S',
     status: String(r.STATUS || 'A').trim() || 'A',
     id_tipo: r.ID_TIPO == null ? null : Number(r.ID_TIPO),
     pessoa: cnpjVal ? 'pj' : 'pf',
@@ -372,7 +373,7 @@ async function detalhe(id) {
              ${selectExtras('C', EXTRA_CLI, cols.cli)}${selectExtras('PF', EXTRA_PF, cols.pf)}${selectExtras('PJ', EXTRA_PJ, cols.pj)},
              C.DDD_CELUL, C.FONE_CELUL, C.DDD_RESID, C.FONE_RESID, C.DDD_COMER, C.FONE_COMER,
              C.END_CEP, C.END_TIPO, C.END_LOGRAD, C.END_NUMERO, C.END_BAIRRO, C.END_COMPLE, C.ID_CIDADE,
-             CID.NOME AS CIDADE, CID.SIGLA_UF AS UF, AP.APELIDO,
+             CID.NOME AS CIDADE, CID.SIGLA_UF AS UF, AP.APELIDO, AP.ANALISA_LIMITE,
              PF.CPF, PF.IDENTIDADE, PF.DT_NASCTO, PF.PROFISSAO, PF.NOME_PAI, PF.NOME_MAE,
              PJ.CNPJ, PJ.NOME_FANTA, PJ.INSC_ESTAD, PJ.INSC_MUNIC, PJ.INSC_SUFRAMA, PJ.IND_IE_DEST
       FROM TB_CLIENTE C
@@ -592,22 +593,82 @@ async function salvar(body) {
       UPDATE OR INSERT INTO GESTOR_CLI_APELIDO (ID_CLIENTE, APELIDO)
       VALUES (?, ?)
       MATCHING (ID_CLIENTE)`, [id, txt(body?.apelido, 40)]);
+    if (Object.prototype.hasOwnProperty.call(body || {}, 'analisa_limite')) {
+      await query(tx, 'UPDATE GESTOR_CLI_APELIDO SET ANALISA_LIMITE = ? WHERE ID_CLIENTE = ?', [body.analisa_limite ? 'S' : 'N', id]);
+    }
     return { id };
     });
   });
 }
 
+let analisaPronto = false;
+
+/** GESTOR_CLI_APELIDO guarda o que é só do Gestor: apelido e "Analisa limite" (o Clipp tem o LIMITE, mas não essa marca). */
 async function ensureApelido(db) {
   const tem = await query(db, `
     SELECT 1 AS OK FROM RDB$RELATIONS WHERE TRIM(RDB$RELATION_NAME) = 'GESTOR_CLI_APELIDO'`);
-  if (tem.length) return;
-  await query(db, `
-    CREATE TABLE GESTOR_CLI_APELIDO (
-      ID_CLIENTE INTEGER NOT NULL,
-      APELIDO VARCHAR(40),
-      CONSTRAINT PK_GESTOR_CLI_APELIDO PRIMARY KEY (ID_CLIENTE)
-    )`);
-  await refreshTables(db);
+  if (!tem.length) {
+    await query(db, `
+      CREATE TABLE GESTOR_CLI_APELIDO (
+        ID_CLIENTE INTEGER NOT NULL,
+        APELIDO VARCHAR(40),
+        ANALISA_LIMITE CHAR(1),
+        CONSTRAINT PK_GESTOR_CLI_APELIDO PRIMARY KEY (ID_CLIENTE)
+      )`);
+    await refreshTables(db);
+    analisaPronto = true;
+    return;
+  }
+  if (analisaPronto) return;
+  if (!(await columnExists(db, 'GESTOR_CLI_APELIDO', 'ANALISA_LIMITE'))) {
+    await query(db, 'ALTER TABLE GESTOR_CLI_APELIDO ADD ANALISA_LIMITE CHAR(1)');
+    await refreshTables(db);
+  }
+  analisaPronto = true;
+}
+
+/**
+ * Crédito do cliente para vender a prazo: limite do cadastro do Clipp, o que está em aberto no contas a receber
+ * (saldo de cada título, descontando baixas parciais) e a marca "Analisa limite" do Gestor.
+ */
+async function creditoCliente(db, idCliente) {
+  const codigo = idNum(idCliente);
+  if (!codigo) return { analisa: false, limite: 0, aberto: 0, disponivel: 0 };
+  await ensureApelido(db);
+  const cli = (await query(db, `
+    SELECT C.LIMITE, AP.ANALISA_LIMITE FROM TB_CLIENTE C
+    LEFT JOIN GESTOR_CLI_APELIDO AP ON AP.ID_CLIENTE = C.ID_CLIENTE
+    WHERE C.ID_CLIENTE = ?`, [codigo]))[0];
+  if (!cli) return { analisa: false, limite: 0, aberto: 0, disponivel: 0 };
+  const limite = reais(cli.LIMITE);
+  const aberto = await abertoCliente(db, codigo);
+  return {
+    analisa: String(cli.ANALISA_LIMITE || '').trim() === 'S',
+    limite,
+    aberto,
+    disponivel: reais(limite - aberto),
+  };
+}
+
+/** Soma de tudo o que o cliente ainda deve (todos os títulos, sem o limite de 30 da ficha). */
+async function abertoCliente(db, codigo) {
+  if (!hasTable('TB_CONTA_RECEBER')) return 0;
+  const temBaixa = hasTable('TB_CTAREC_BAIXA');
+  const pago = temBaixa
+    ? `COALESCE((SELECT SUM(COALESCE(B.VLR_RECEB, 0) + COALESCE(B.VLR_DESC, 0) - COALESCE(B.VLR_JURO, 0) - COALESCE(B.VLR_ACRESC, 0))
+         FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = C.ID_CTAREC AND TRIM(COALESCE(B.TIP_RECBTO, '')) = 'P'), 0)`
+    : '0';
+  const quitada = temBaixa
+    ? `AND NOT EXISTS (SELECT 1 FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = C.ID_CTAREC AND TRIM(COALESCE(B.TIP_RECBTO, '')) = 'T')`
+    : '';
+  const r = await query(db, `
+    SELECT COALESCE(SUM(COALESCE(C.VLR_CTAREC, 0) - ${pago}), 0) AS TOTAL
+    FROM TB_CONTA_RECEBER C
+    WHERE C.ID_CLIENTE = ?
+      AND TRIM(COALESCE(C.TIP_CTAREC, '')) <> 'C'
+      ${quitada}
+      AND COALESCE(C.VLR_CTAREC, 0) - ${pago} > 0.009`, [codigo]);
+  return reais(r[0]?.TOTAL);
 }
 
 function celularDe(r) {
@@ -845,6 +906,7 @@ async function resumo(id, { servicos = false } = {}) {
 }
 
 module.exports = {
+  creditoCliente,
   resumo,
   montarFiltro,
   listar,
