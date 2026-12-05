@@ -9,6 +9,9 @@ const {
   loadUsersConfig,
   fullPermissoes,
   isMtEntradas,
+  isRevenda,
+  aplicarPacote,
+  moduloNoPacote,
   SUPERVISOR_SENHA_LEGADA,
   SENHA_MT_ENTRADAS,
 } = require('./config');
@@ -178,12 +181,15 @@ function usuarioDaSessao(req) {
     const t = tokensMt.get(dados.n);
     if (!t || t.exp <= Date.now()) return null;
   }
+  const rev = isRevenda(user);
   return {
     id: Number(user.id),
     nome: user.nome,
-    supervisor: !!user.supervisor,
+    // A revenda entra com os poderes do supervisor (menos trocar a senha dele, que só o painel da MT define).
+    supervisor: !!user.supervisor || rev,
     mtEntradas: mt,
-    permissoes: user.permissoes,
+    revenda: rev,
+    permissoes: aplicarPacote(user.permissoes),
     documento: String(user.documento || '').replace(/\D/g, ''),
     sessao: { nonce: dados.n, exp: dados.exp },
   };
@@ -259,6 +265,8 @@ async function bloqueioOnline(user) {
   }
   // O MT Entradas não é funcionário do Clipp; a senha dele já foi conferida no servidor de licenças.
   if (isMtEntradas(user)) return null;
+  // A revenda também não é funcionário do Clipp; a senha dela foi conferida no servidor de licenças.
+  if (isRevenda(user)) return null;
   const ativo = await funcionarioAtivo(user.id);
   if (ativo === null) return { status: 503, error: 'Não foi possível conferir o cadastro do funcionário. Tente de novo.' };
   if (!ativo) return { status: 401, error: 'Funcionário inativo no cadastro. Acesso online bloqueado.' };
@@ -268,6 +276,7 @@ async function bloqueioOnline(user) {
 async function conferirSenhaUsuario(user, senha) {
   if (user.supervisor) return licenca.conferirSenhaSupervisor(senha, SUPERVISOR_SENHA_LEGADA);
   if (isMtEntradas(user)) return false;
+  if (isRevenda(user)) return false;
   return conferirHashSenha(senha, user.senhaHash);
 }
 
@@ -313,6 +322,19 @@ async function login(req, res) {
     } else {
       return res.json({ ok: false, error: `Não foi possível conferir a senha MT: ${r.error || 'servidor de licenças indisponível.'}` });
     }
+  } else if (isRevenda(user)) {
+    // Senha da revenda: a que ela definiu pelo link, conferida no servidor de licenças.
+    let r;
+    try {
+      r = await licenca.autorizarRevenda(senha);
+    } catch (err) {
+      return res.json({ ok: false, error: `Não foi possível conferir a senha da revenda: ${err.message || 'servidor de licenças indisponível.'}` });
+    }
+    if (r?.trocar) return res.json({ ok: false, error: 'A senha da revenda ainda é temporária. Defina a senha pelo link enviado pela MT Automações.' });
+    if (!r?.ok) {
+      if (/inválida|incorreta/i.test(String(r?.error || ''))) return falhaLogin(req, res, id);
+      return res.json({ ok: false, error: r?.error || 'Senha da revenda inválida.' });
+    }
   } else {
     if (!user.supervisor && !user.senhaHash) {
       return res.json({ ok: false, error: 'Defina a senha deste usuário em Usuários.' });
@@ -338,9 +360,10 @@ async function login(req, res) {
     usuario: {
       id: Number(user.id),
       nome: user.nome,
-      supervisor: !!user.supervisor,
+      supervisor: !!user.supervisor || isRevenda(user),
       mtEntradas: mt,
-      permissoes: user.permissoes,
+      revenda: isRevenda(user),
+      permissoes: aplicarPacote(user.permissoes),
       documento: String(user.documento || '').replace(/\D/g, ''),
       temSenha: true,
     },
@@ -464,6 +487,9 @@ function nivel(u, modulo, acao) {
 
 function temAcesso(u, ...modulos) {
   if (!u) return false;
+  // Pacote da revenda: o que não está no pacote não abre para ninguém, nem para o supervisor.
+  modulos = modulos.filter((m) => moduloNoPacote(m));
+  if (!modulos.length) return false;
   if (modulos.length === 1 && modulos[0] === 'clientes') {
     const v = u.permissoes?.clientes?.acesso;
     if (v === false || v === 'false' || v === 0) return false;

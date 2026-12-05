@@ -161,6 +161,32 @@ const Financeiro = (() => {
     $$('[data-ir]', box).forEach((b) => b.addEventListener('click', () => { secao = b.dataset.ir; if (typeof setNavActive === 'function') setNavActive('financeiro'); onPageEnter(); }));
   }
 
+  /**
+   * Filtro de data que aceita digitar: o navegador dispara "change" a cada parte da data (o ano "0002" vira data válida).
+   * Só aplica com ano completo, espera parar de digitar e nunca redesenha o campo que está com o foco.
+   */
+  function ligarDatas(box, f, aoMudar) {
+    let timer = 0;
+    $$('input[type="date"][data-f]', box).forEach((i) => {
+      const aplicar = () => {
+        const v = i.value;
+        if (v && !/^(19|20)d{2}-d{2}-d{2}$/.test(v)) return;
+        if (f[i.dataset.f] === v) return;
+        f[i.dataset.f] = v;
+        if (f.de && f.ate && f.de > f.ate) {
+          const outro = i.dataset.f === 'de' ? 'ate' : 'de';
+          f[outro] = v;
+          const el = $(`input[data-f="${outro}"]`, box);
+          if (el) el.value = v;
+        }
+        clearTimeout(timer);
+        timer = setTimeout(aoMudar, 500);
+      };
+      i.addEventListener('input', aplicar);
+      i.addEventListener('change', aplicar);
+    });
+  }
+
   /* ---------------- Contas a receber / pagar ---------------- */
   const SIT = { abertos: 'Em aberto', vencidos: 'Vencidos', pagos: 'Quitados', todos: 'Todos' };
   const BADGE = { aberto: ['Em aberto', 'b-aberto'], vencido: ['Vencido', 'b-vencido'], parcial: ['Parcial', 'b-parcial'], pago: ['Quitado', 'b-pago'] };
@@ -170,13 +196,21 @@ const Financeiro = (() => {
     const box = $('#fin-conteudo');
     const pessoa = tipo === 'receber' ? 'Cliente' : 'Fornecedor';
     box.innerHTML = `
-      <div class="fin-barra">
-        <div class="fin-chips">${Object.entries(SIT).map(([k, v]) => `<button type="button" data-sit="${k}" class="${f.situacao === k ? 'on' : ''}">${v}</button>`).join('')}</div>
-        <label class="fin-campo-in">Vencimento de<input type="date" data-f="de" value="${esc(f.de)}" /></label>
-        <label class="fin-campo-in">até<input type="date" data-f="ate" value="${esc(f.ate)}" /></label>
-        <input type="search" class="fin-busca" data-f="q" placeholder="Buscar documento, ${pessoa.toLowerCase()} ou histórico" value="${esc(f.q)}" />
-        <span class="fin-esp"></span>
-        ${podeGravar() ? `<button type="button" class="btn primary" data-novo>Nova conta a ${tipo === 'receber' ? 'receber' : 'pagar'}</button>` : ''}
+      <div class="fx-filtros">
+        <div class="fx-filtros-l">
+          <div class="fin-chips" role="tablist" aria-label="Situação">${Object.entries(SIT).map(([k, v]) => `<button type="button" data-sit="${k}" class="${f.situacao === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+          <span class="fin-esp"></span>
+          ${podeGravar() ? `<button type="button" class="btn primary" data-novo>+ Nova conta a ${tipo === 'receber' ? 'receber' : 'pagar'}</button>` : ''}
+        </div>
+        <div class="fx-filtros-l">
+          <div class="fin-periodo"><span>Vencimento</span>
+            <input type="date" data-f="de" value="${esc(f.de)}" aria-label="Vencimento de" />
+            <span>até</span>
+            <input type="date" data-f="ate" value="${esc(f.ate)}" aria-label="Vencimento até" />
+            ${f.de || f.ate ? '<button type="button" class="fin-limpar" data-limpar-datas title="Tirar o filtro de datas">Limpar</button>' : ''}
+          </div>
+          <input type="search" class="fin-busca" data-f="q" placeholder="Buscar documento, ${pessoa.toLowerCase()} ou histórico" value="${esc(f.q)}" aria-label="Buscar" />
+        </div>
       </div>
       <div id="fin-tit-resumo" class="fin-kpis compacto"></div>
       <div class="fin-tabela-wrap"><table class="fin-tabela"><thead><tr>
@@ -185,11 +219,13 @@ const Financeiro = (() => {
     const recarregar = () => carregarTitulos(tipo);
     $$('[data-sit]', box).forEach((b) => b.addEventListener('click', () => { f.situacao = b.dataset.sit; renderTitulos(tipo); }));
     let timer = 0;
-    $$('[data-f]', box).forEach((i) => i.addEventListener(i.type === 'search' ? 'input' : 'change', () => {
-      f[i.dataset.f] = i.value;
+    $('input[type="search"][data-f]', box)?.addEventListener('input', (e) => {
+      f.q = e.target.value;
       clearTimeout(timer);
-      timer = setTimeout(recarregar, i.type === 'search' ? 300 : 0);
-    }));
+      timer = setTimeout(recarregar, 300);
+    });
+    ligarDatas(box, f, recarregar);
+    $('[data-limpar-datas]', box)?.addEventListener('click', () => { f.de = ''; f.ate = ''; renderTitulos(tipo); });
     $('[data-novo]', box)?.addEventListener('click', () => (tipo === 'receber' ? novoReceber() : novoPagar()));
     await recarregar();
   }
@@ -410,9 +446,6 @@ const Financeiro = (() => {
     const f = filtros.caixa;
     if (!f.de) { f.de = hoje(); f.ate = hoje(); }
     const box = $('#fin-conteudo');
-    const qs = new URLSearchParams({ de: f.de, ate: f.ate });
-    const r = await api(`/financeiro/caixa?${qs}`);
-    if (!r.ok) { box.innerHTML = `<p class="fin-vazio">${esc(r.error)}</p>`; return; }
     box.innerHTML = `
       <div class="fin-barra">
         <label class="fin-campo-in">De<input type="date" data-f="de" value="${esc(f.de)}" /></label>
@@ -420,6 +453,21 @@ const Financeiro = (() => {
         <span class="fin-esp"></span>
         ${podeGravar() ? '<button type="button" class="btn" data-lanc="entrada">+ Entrada</button><button type="button" class="btn" data-lanc="saida">− Saída</button><button type="button" class="btn primary" data-transf>Transferir</button>' : ''}
       </div>
+      <div id="fin-caixa-corpo"><p class="fin-carregando">Carregando…</p></div>`;
+    ligarDatas(box, f, carregarCaixa);
+    $$('[data-lanc]', box).forEach((b) => b.addEventListener('click', () => lancamentoCaixa(b.dataset.lanc)));
+    $('[data-transf]', box)?.addEventListener('click', () => transferir());
+    await carregarCaixa();
+  }
+
+  async function carregarCaixa() {
+    const f = filtros.caixa;
+    const box = $('#fin-caixa-corpo');
+    if (!box) return;
+    const r = await api(`/financeiro/caixa?${new URLSearchParams({ de: f.de, ate: f.ate })}`);
+    if (!$('#fin-caixa-corpo')) return;
+    if (!r.ok) { box.innerHTML = `<p class="fin-vazio">${esc(r.error)}</p>`; return; }
+    box.innerHTML = `
       <div class="fin-kpis compacto">
         <div class="fin-kpi"><span>Saldo anterior</span><b>${brl(r.saldo_anterior)}</b></div>
         <div class="fin-kpi ok"><span>Entradas</span><b>${brl(r.entradas)}</b></div>
@@ -432,13 +480,6 @@ const Financeiro = (() => {
         <td class="n ok">${l.entrada ? brl(l.entrada) : ''}</td><td class="n neg">${l.saida ? brl(l.saida) : ''}</td><td class="n"><b>${brl(l.saldo)}</b></td>
         <td>${l.manual && podeGravar() ? `<button type="button" class="btn sm" data-estorno="${l.id}">Estornar</button>` : ''}</td></tr>`).join('')
         : '<tr><td colspan="7" class="fin-vazio">Nenhum lançamento no período.</td></tr>'}</tbody></table></div>`;
-    $$('[data-f]', box).forEach((i) => i.addEventListener('change', () => {
-      f[i.dataset.f] = i.value;
-      if (f.de > f.ate) { if (i.dataset.f === 'de') f.ate = f.de; else f.de = f.ate; }
-      renderCaixa();
-    }));
-    $$('[data-lanc]', box).forEach((b) => b.addEventListener('click', () => lancamentoCaixa(b.dataset.lanc)));
-    $('[data-transf]', box)?.addEventListener('click', () => transferir());
     $$('[data-estorno]', box).forEach((b) => b.addEventListener('click', async () => {
       if (!(await showConfirm('Estornar este lançamento? Entra o lançamento contrário com a data de hoje.', { okLabel: 'Estornar' }))) return;
       const rr = await api(`/financeiro/caixa/${b.dataset.estorno}/estorno`, { method: 'POST', body: {} });
@@ -523,18 +564,19 @@ const Financeiro = (() => {
     if (!f.de) { f.de = somarDias(hoje(), -30); f.ate = hoje(); }
     box.innerHTML = `
       <div class="fin-contas">${contas.length ? contas.map((c) => `<button type="button" class="fin-conta ${c.id === f.conta ? 'on' : ''} ${c.ativa ? '' : 'inativa'}" data-conta="${c.id}">
-        <span>${esc(c.descricao)}</span><b class="${c.saldo < 0 ? 'neg' : ''}">${brl(c.saldo)}</b><small>${[c.agencia && `Ag. ${c.agencia}`, c.conta && `C/C ${c.conta}`].filter(Boolean).map(esc).join(' · ') || 'Conta bancária'}</small></button>`).join('')
+        <span>${esc(c.descricao)}</span><b class="${c.saldo < 0 ? 'neg' : ''}">${brl(c.saldo)}</b><small>${[c.agencia && `Ag. ${c.agencia}`, c.conta && `C/C ${c.conta}`].filter(Boolean).map(esc).join(' · ') || 'Conta bancária'}</small>${c.ultima_conciliacao ? `<small class="fin-concil">Conciliada até ${dataBr(c.ultima_conciliacao)}</small>` : ''}</button>`).join('')
         : '<p class="fin-vazio">Nenhuma conta bancária cadastrada no Clipp.</p>'}</div>
       ${contas.length ? `<div class="fin-barra">
         <label class="fin-campo-in">De<input type="date" data-f="de" value="${esc(f.de)}" /></label>
         <label class="fin-campo-in">até<input type="date" data-f="ate" value="${esc(f.ate)}" /></label>
         <span class="fin-esp"></span>
-        ${podeGravar() ? '<button type="button" class="btn" data-blanc="entrada">+ Crédito</button><button type="button" class="btn" data-blanc="saida">− Débito / tarifa</button><button type="button" class="btn primary" data-transf>Transferir</button>' : ''}
+        ${podeGravar() ? '<button type="button" class="btn" data-conciliar>Conciliar extrato (OFX)</button><button type="button" class="btn" data-blanc="entrada">+ Crédito</button><button type="button" class="btn" data-blanc="saida">− Débito / tarifa</button><button type="button" class="btn primary" data-transf>Transferir</button>' : ''}
       </div><div id="fin-extrato"><p class="fin-carregando">Carregando…</p></div>` : ''}`;
     $$('[data-conta]', box).forEach((b) => b.addEventListener('click', () => { f.conta = Number(b.dataset.conta); renderBancos(); }));
-    $$('[data-f]', box).forEach((i) => i.addEventListener('change', () => { f[i.dataset.f] = i.value; carregarExtrato(); }));
+    ligarDatas(box, f, carregarExtrato);
     $$('[data-blanc]', box).forEach((b) => b.addEventListener('click', () => lancamentoBanco(f.conta, b.dataset.blanc)));
     $('[data-transf]', box)?.addEventListener('click', () => transferir(String(f.conta)));
+    $('[data-conciliar]', box)?.addEventListener('click', () => renderConciliacao(f.conta));
     if (contas.length) await carregarExtrato();
   }
 
@@ -547,21 +589,141 @@ const Financeiro = (() => {
     box.innerHTML = `<div class="fin-kpis compacto"><div class="fin-kpi"><span>Saldo anterior</span><b>${brl(r.saldo_anterior)}</b></div><div class="fin-kpi destaque"><span>Saldo no fim do período</span><b>${brl(r.saldo)}</b></div></div>
       <div class="fin-tabela-wrap"><table class="fin-tabela"><thead><tr><th>Data</th><th>Tipo</th><th>Histórico</th><th class="n">Valor</th><th class="n">Saldo</th></tr></thead>
       <tbody>${r.movimentos.length ? r.movimentos.map((m) => `<tr><td>${dataBr(m.data)}</td><td><span class="fin-badge b-tipo">${esc(m.tipo)}</span></td><td class="fin-hist">${esc(m.historico)}${m.contra ? `<small>${esc(m.contra)}</small>` : ''}</td>
-        <td class="n ${m.valor < 0 ? 'neg' : 'ok'}">${brl(m.valor)}</td><td class="n"><b>${brl(m.saldo)}</b></td></tr>`).join('')
+        <td class="n ${m.valor < 0 ? 'neg' : 'ok'}">${brl(m.valor)}</td><td class="n"><b>${brl(m.saldo)}</b>${m.conciliado ? '<small class="fin-concil">conciliado</small>' : ''}</td></tr>`).join('')
         : '<tr><td colspan="5" class="fin-vazio">Nenhum movimento no período.</td></tr>'}</tbody></table></div>`;
   }
 
-  async function lancamentoBanco(idConta, tipo) {
+  /* ---------------- Conciliação pelo OFX ---------------- */
+  const cc = { conta: null, texto: '', dados: null, pares: [], selE: null, arquivo: '' };
+
+  async function renderConciliacao(idConta) {
+    cc.conta = Number(idConta);
+    const conta = (apoio?.contas || []).find((c) => c.id === cc.conta);
+    const box = $('#fin-conteudo');
+    box.innerHTML = `
+      <div class="fx-filtros">
+        <div class="fx-filtros-l"><button type="button" class="btn" data-voltar>← Voltar ao extrato</button>
+          <b class="cc-titulo">Conciliação · ${esc(conta?.descricao || '')}</b>
+          ${conta?.ultima_conciliacao ? `<span class="fin-dica">conciliada até ${dataBr(conta.ultima_conciliacao)}</span>` : ''}
+          <span class="fin-esp"></span>
+          <label class="btn primary cc-arquivo">${cc.texto ? 'Trocar arquivo OFX' : 'Escolher arquivo OFX'}<input type="file" accept=".ofx,.OFX,application/x-ofx" hidden id="cc-file" /></label></div>
+        <p class="fin-dica">Exporte o extrato no internet banking em OFX (Money/Quicken). O Gestor coloca lado a lado com o movimento da conta e já sugere os pares: mesmo valor e data até 5 dias. Confira, ajuste e conclua. Depois de conciliado, nenhum lançamento pode entrar com data anterior.</p>
+      </div>
+      <div id="cc-corpo">${cc.texto ? '<p class="fin-carregando">Lendo o extrato…</p>' : '<p class="fin-vazio">Escolha o arquivo OFX do extrato desta conta.</p>'}</div>`;
+    $('[data-voltar]', box).addEventListener('click', () => { cc.texto = ''; cc.dados = null; renderBancos(); });
+    $('#cc-file', box).addEventListener('change', async (e) => {
+      const arq = e.target.files?.[0];
+      if (!arq) return;
+      const buf = await arq.arrayBuffer();
+      // OFX dos bancos brasileiros costuma vir em Windows-1252 (CHARSET:1252).
+      const cabeca = new TextDecoder('ascii').decode(buf.slice(0, 400));
+      cc.texto = new TextDecoder(/CHARSET:\s*(1252|ISO-?8859-?1)/i.test(cabeca) || !/UTF-?8/i.test(cabeca) ? 'windows-1252' : 'utf-8').decode(buf);
+      cc.arquivo = arq.name;
+      await lerConciliacao();
+    });
+    if (cc.texto) await lerConciliacao();
+  }
+
+  async function lerConciliacao() {
+    const corpo = $('#cc-corpo');
+    if (!corpo) return;
+    corpo.innerHTML = '<p class="fin-carregando">Lendo o extrato…</p>';
+    const r = await api(`/financeiro/bancos/${cc.conta}/ofx`, { method: 'POST', body: { texto: cc.texto } });
+    if (!r.ok) { corpo.innerHTML = `<p class="fin-vazio">${esc(r.error)}</p>`; return; }
+    cc.dados = r;
+    cc.pares = r.pares.map((p) => ({ ...p, ok: true })).sort((a, b) => a.extrato - b.extrato);
+    cc.selE = null;
+    pintarConciliacao();
+  }
+
+  function pintarConciliacao() {
+    const corpo = $('#cc-corpo');
+    const r = cc.dados;
+    if (!corpo || !r) return;
+    const parE = new Map(cc.pares.map((p, i) => [p.extrato, i]));
+    const parS = new Map(cc.pares.map((p, i) => [p.sistema, i]));
+    const ext = r.extrato.lancamentos;
+    const conferidos = cc.pares.filter((p) => p.ok);
+    const semParE = ext.filter((l) => !parE.has(l.seq));
+    const semParS = r.sistema.filter((m) => !m.conciliado && !parS.has(m.id) && m.data >= r.extrato.de && m.data <= r.extrato.ate);
+    const badge = (i) => `<button type="button" class="cc-par ${cc.pares[i].ok ? 'ok' : ''}" data-par="${i}" title="${cc.pares[i].ok ? 'Par conferido. Clique para desfazer.' : 'Par sugerido desmarcado. Clique para desfazer.'}">${i + 1}</button>`;
+    corpo.innerHTML = `
+      <div class="fin-kpis compacto">
+        <div class="fin-kpi"><span>Extrato ${esc(cc.arquivo)}</span><b>${dataBr(r.extrato.de)} a ${dataBr(r.extrato.ate)}</b><small>${ext.length} lançamentos · ${brl(r.soma_extrato)}</small></div>
+        <div class="fin-kpi"><span>Saldo no banco</span><b>${r.extrato.saldo ? brl(r.extrato.saldo.valor) : '—'}</b><small>${r.extrato.saldo?.data ? `em ${dataBr(r.extrato.saldo.data)}` : 'o OFX não trouxe'}</small></div>
+        <div class="fin-kpi ok"><span>Pares conferidos</span><b>${conferidos.length}</b><small>de ${ext.length} do extrato</small></div>
+        <div class="fin-kpi ${semParE.length || semParS.length ? 'alerta' : ''}"><span>Sem par</span><b>${semParE.length} no banco · ${semParS.length} no sistema</b></div>
+      </div>
+      <div class="cc-grade">
+        <section class="cc-lado"><h3>Extrato do banco (OFX)</h3>
+          <div class="fin-tabela-wrap"><table class="fin-tabela mini"><thead><tr><th>Data</th><th>Histórico</th><th class="n">Valor</th><th></th></tr></thead><tbody>
+          ${ext.map((l) => { const i = parE.get(l.seq); return `<tr class="${i != null ? 'cc-pareado' : 'cc-solto'} ${cc.selE === l.seq ? 'cc-sel' : ''}" data-e="${l.seq}">
+            <td>${dataBr(l.data)}</td><td class="fin-hist">${esc(l.historico)}</td><td class="n ${l.valor < 0 ? 'neg' : 'ok'}">${brl(l.valor)}</td>
+            <td>${i != null ? badge(i) : `<button type="button" class="btn sm" data-lancar="${l.seq}" title="Lançar este movimento no sistema">Lançar</button>`}</td></tr>`; }).join('')}
+          </tbody></table></div></section>
+        <section class="cc-lado"><h3>Movimento no sistema</h3>
+          <div class="fin-tabela-wrap"><table class="fin-tabela mini"><thead><tr><th>Data</th><th>Histórico</th><th class="n">Valor</th><th></th></tr></thead><tbody>
+          ${r.sistema.map((m) => { const i = parS.get(m.id); return `<tr class="${m.conciliado ? 'cc-feito' : i != null ? 'cc-pareado' : 'cc-solto'}" data-s="${m.id}">
+            <td>${dataBr(m.data)}</td><td class="fin-hist">${esc(m.historico)}${m.contra ? `<small>${esc(m.contra)}</small>` : ''}</td><td class="n ${m.valor < 0 ? 'neg' : 'ok'}">${brl(m.valor)}</td>
+            <td>${m.conciliado ? '<small class="fin-concil">já conciliado</small>' : i != null ? badge(i) : ''}</td></tr>`; }).join('') || '<tr><td colspan="4" class="fin-vazio-mini">Nenhum movimento no período.</td></tr>'}
+          </tbody></table></div></section>
+      </div>
+      <p class="fin-dica">Para juntar à mão: clique numa linha sem par do extrato e depois na do sistema com o mesmo valor. Clique no número do par para desfazer. "Lançar" grava no sistema um movimento que só está no banco (tarifa, rendimento…).</p>
+      <div class="fx-filtros cc-rodape"><div class="fx-filtros-l">
+        <label class="fin-campo-in">Conciliar até<input type="date" id="cc-ate" value="${esc(r.extrato.ate || hoje())}" /></label>
+        <label class="fin-campo-in">Saldo do banco<input class="num" id="cc-saldo" inputmode="decimal" value="${r.extrato.saldo ? esc(num2(r.extrato.saldo.valor) || '0,00') : ''}" placeholder="0,00" /></label>
+        <span class="fin-esp"></span>
+        <button type="button" class="btn primary" id="cc-ok" ${conferidos.length ? '' : 'disabled'}>Conciliar ${conferidos.length} movimento${conferidos.length === 1 ? '' : 's'}</button>
+      </div>${semParS.length ? `<p class="fin-aviso">${semParS.length} movimento(s) do sistema no período não aparecem no extrato. Confira antes: depois de conciliar até a data, não dá para lançar nada antes dela.</p>` : ''}</div>`;
+    corpo.querySelectorAll('[data-par]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cc.pares.splice(Number(b.dataset.par), 1);
+      pintarConciliacao();
+    }));
+    corpo.querySelectorAll('tr.cc-solto[data-e]').forEach((tr) => tr.addEventListener('click', (e) => {
+      if (e.target.closest('[data-lancar]')) return;
+      cc.selE = cc.selE === Number(tr.dataset.e) ? null : Number(tr.dataset.e);
+      pintarConciliacao();
+    }));
+    corpo.querySelectorAll('tr.cc-solto[data-s]').forEach((tr) => tr.addEventListener('click', () => {
+      if (cc.selE == null) { showToast('Clique primeiro na linha do extrato.'); return; }
+      const l = ext.find((x) => x.seq === cc.selE);
+      const m = r.sistema.find((x) => x.id === Number(tr.dataset.s));
+      if (Math.abs(l.valor - m.valor) > 0.004) { showMsg(`Os valores não batem: ${brl(l.valor)} no banco e ${brl(m.valor)} no sistema.`); return; }
+      cc.pares.push({ extrato: l.seq, sistema: m.id, dias: 0, ok: true, manual: true });
+      cc.selE = null;
+      pintarConciliacao();
+    }));
+    corpo.querySelectorAll('[data-lancar]').forEach((b) => b.addEventListener('click', () => {
+      const l = ext.find((x) => x.seq === Number(b.dataset.lancar));
+      lancamentoBanco(cc.conta, l.valor >= 0 ? 'entrada' : 'saida', { valor: Math.abs(l.valor), data: l.data, historico: l.historico, depois: lerConciliacao });
+    }));
+    $('#cc-ok', corpo)?.addEventListener('click', async () => {
+      const ate = $('#cc-ate', corpo).value;
+      const saldoTxt = $('#cc-saldo', corpo).value.trim();
+      const pares = cc.pares.filter((p) => p.ok).map((p) => ({ id_movbco: p.sistema, data: ext.find((x) => x.seq === p.extrato)?.data }));
+      if (!(await showConfirm(`Conciliar ${pares.length} movimento(s) até ${dataBr(ate)}? Depois disso nenhum lançamento desta conta pode entrar com data anterior.`, { okLabel: 'Conciliar' }))) return;
+      const rr = await api(`/financeiro/bancos/${cc.conta}/conciliar`, { method: 'POST', body: { pares, ate, saldo_banco: saldoTxt ? numTela(saldoTxt) : null } });
+      if (!rr.ok) { showMsg(rr.error); return; }
+      showToast(`${rr.conciliados} movimento(s) conciliados até ${dataBr(rr.ate)}.`);
+      cc.texto = '';
+      cc.dados = null;
+      await carregarApoio(true);
+      renderBancos();
+    });
+  }
+
+  async function lancamentoBanco(idConta, tipo, { valor: vPre, data: dPre, historico: hPre, depois } = {}) {
     const entrada = tipo === 'entrada';
     const conta = (apoio?.contas || []).find((c) => c.id === idConta);
     const dados = await janela(`<header><div><h2>${entrada ? 'Crédito' : 'Débito'} em ${esc(conta?.descricao || 'conta')}</h2><p>${entrada ? 'Rendimento, depósito identificado…' : 'Tarifa, saque para despesa…'}</p></div></header>
       <div class="corpo">
         <div class="fin-g2">
-          <label class="fin-campo">Valor<input class="num" id="lb-valor" inputmode="decimal" /></label>
-          <label class="fin-campo">Data<input type="date" id="lb-data" value="${hoje()}" /></label>
+          <label class="fin-campo">Valor<input class="num" id="lb-valor" inputmode="decimal" value="${vPre ? esc(num2(vPre)) : ''}" /></label>
+          <label class="fin-campo">Data<input type="date" id="lb-data" value="${esc(dPre || hoje())}" /></label>
         </div>
         <label class="fin-campo">Conta do plano<select id="lb-conta">${opcoesPlano(null, null, [conta?.ctapla])}</select></label>
-        <label class="fin-campo">Histórico<input id="lb-hist" maxlength="60" placeholder="${entrada ? 'Ex.: Rendimento' : 'Ex.: Tarifa bancária'}" /></label>
+        <label class="fin-campo">Histórico<input id="lb-hist" maxlength="60" value="${esc(String(hPre || '').slice(0, 60))}" placeholder="${entrada ? 'Ex.: Rendimento' : 'Ex.: Tarifa bancária'}" /></label>
         <div class="fin-erro" id="lb-erro"></div>
       </div>
       <footer><button type="button" class="btn" data-fechar>Cancelar</button><button type="button" class="btn primary" id="lb-ok">Lançar</button></footer>`, {
@@ -581,13 +743,14 @@ const Financeiro = (() => {
     const r = await api(`/financeiro/bancos/${idConta}/lancamento`, { method: 'POST', body: dados });
     if (!r.ok) { showMsg(r.error); return; }
     showToast('Movimento gravado.');
-    renderBancos();
+    if (typeof depois === 'function') await depois();
+    else renderBancos();
   }
 
   /* ================================================================ */
   /* Relatório de comissões                                            */
   /* ================================================================ */
-  const rel = { de: '', ate: '', modo: 'recebidas', P: true, S: true, vendedor: '', dados: null };
+  const rel = { de: '', ate: '', modo: 'recebidas', visao: 'venda', P: true, S: true, vendedor: '', dados: null };
 
   async function onComissoes() {
     $('#page-title').textContent = 'Comissões por vendedor';
@@ -608,6 +771,9 @@ const Financeiro = (() => {
           <label class="${rel.modo === 'recebidas' ? 'on' : ''}"><input type="radio" name="rc-modo" value="recebidas" ${rel.modo === 'recebidas' ? 'checked' : ''} /><b>Comissões de vendas e serviços recebidos</b><small>Mostra a situação no contas a receber e separa a comissão do que já foi recebido</small></label>
           <label class="${rel.modo === 'finalizadas' ? 'on' : ''}"><input type="radio" name="rc-modo" value="finalizadas" ${rel.modo === 'finalizadas' ? 'checked' : ''} /><b>Serviços e vendas finalizados</b><small>Tudo o que foi vendido no período, recebido ou não</small></label>
         </div>
+        <div class="fin-barra"><div class="fin-chips" role="tablist" aria-label="Visão">
+            <button type="button" data-visao="venda" class="${rel.visao === 'venda' ? 'on' : ''}">Por venda e item</button>
+            <button type="button" data-visao="forma" class="${rel.visao === 'forma' ? 'on' : ''}">Analítico por forma de pagamento</button></div></div>
         <div class="fin-barra"><p class="fin-dica">Comissão = valor do item × percentual do cadastro do <b>${fonte}</b>. Valor do item = quantidade × unitário − desconto + acréscimo (frete não entra). Cancelamento não comissiona e devolução sai do valor.</p><span class="fin-esp"></span>
           <button type="button" class="btn" id="rc-imprimir" disabled>Imprimir</button><button type="button" class="btn primary" id="rc-gerar">Gerar relatório</button></div>
       </div>
@@ -621,6 +787,11 @@ const Financeiro = (() => {
       $$('.fin-modo label', box).forEach((l) => l.classList.toggle('on', l.contains(r) && r.checked));
     }));
     $('#rc-gerar').addEventListener('click', gerarRelatorio);
+    $$('[data-visao]', box).forEach((b) => b.addEventListener('click', () => {
+      rel.visao = b.dataset.visao;
+      $$('[data-visao]', box).forEach((x) => x.classList.toggle('on', x === b));
+      if (rel.dados) pintarRelatorio(rel.dados);
+    }));
     $('#rc-imprimir').addEventListener('click', () => imprimirRelatorio());
     if (rel.dados) pintarRelatorio(rel.dados);
   }
@@ -655,7 +826,8 @@ const Financeiro = (() => {
         <div class="fin-kpi"><span>Aguardando o cliente pagar</span><b>${brl(r.totais.comissao_aguardando)}</b></div>` : ''}
         <div class="fin-kpi alerta"><span>Cancelado / devolvido</span><b>${brl(r.totais.cancelado + r.totais.devolvido)}</b></div>
       </div>
-      ${r.vendedores.length ? r.vendedores.map((v) => `
+      ${r.vendedores.length && rel.visao === 'forma' ? r.vendedores.map((v) => htmlAnalitico(v)).join('') : ''}
+      ${r.vendedores.length && rel.visao !== 'forma' ? r.vendedores.map((v) => `
         <details class="fin-vendedor" open>
           <summary><span class="fin-av">${esc(String(v.nome).slice(0, 1).toUpperCase())}</span><b>${esc(v.nome)}</b>
             <span class="fin-esp"></span>
@@ -671,7 +843,30 @@ const Financeiro = (() => {
               <td>${n ? '' : badge}</td>
               <td class="n">${brl(i.base)}</td><td class="n">${pctTxt(i.percentual)}</td><td class="n"><b>${brl(i.comissao)}</b></td></tr>`).join('');
           }).join('')}</tbody></table></div>
-        </details>`).join('') : '<p class="fin-vazio">Nenhuma venda no período.</p>'}`;
+        </details>`).join('') : ''}
+      ${r.vendedores.length ? '' : '<p class="fin-vazio">Nenhuma venda no período.</p>'}`;
+  }
+
+  const MEIO_NOME = { vista: 'À vista (dinheiro)', pix: 'PIX', prazo: 'A prazo', cartao: 'Cartão' };
+
+  /** Analítico: quanto o vendedor ganhou em cada forma de pagamento, já que o percentual muda conforme a forma. */
+  function linhasAnalitico(v) {
+    return (v.por_meio || []).map((x) => ({
+      tipo: x.tipo === 'S' ? 'Serviços' : 'Vendas', forma: MEIO_NOME[x.meio] || x.meio, vendas: x.vendas, base: x.base, percentual: x.percentual, comissao: x.comissao,
+    }));
+  }
+
+  function htmlAnalitico(v) {
+    const linhas = linhasAnalitico(v);
+    const tot = linhas.reduce((t, x) => ({ base: t.base + x.base, comissao: t.comissao + x.comissao }), { base: 0, comissao: 0 });
+    return `<details class="fin-vendedor" open>
+      <summary><span class="fin-av">${esc(String(v.nome).slice(0, 1).toUpperCase())}</span><b>${esc(v.nome)}</b><span class="fin-esp"></span>
+        <span class="fin-pill forte">${brl(v.comissao_total)}</span></summary>
+      <div class="fin-tabela-wrap"><table class="fin-tabela mini"><thead><tr><th>Tipo</th><th>Forma de pagamento</th><th class="n">Vendas</th><th class="n">Base</th><th class="n">%</th><th class="n">Comissão</th></tr></thead>
+      <tbody>${linhas.map((x) => `<tr><td>${x.tipo}</td><td>${esc(x.forma)}</td><td class="n">${x.vendas}</td><td class="n">${brl(x.base)}</td><td class="n">${pctTxt(x.percentual)}</td><td class="n"><b>${brl(x.comissao)}</b></td></tr>`).join('') || '<tr><td colspan="6" class="fin-vazio-mini">Sem comissão no período.</td></tr>'}
+      <tr class="fin-total"><td colspan="3"><b>Total</b></td><td class="n"><b>${brl(tot.base)}</b></td><td></td><td class="n"><b>${brl(tot.comissao)}</b></td></tr></tbody></table></div>
+      ${Math.abs(tot.comissao - v.comissao_total) >= 0.01 ? `<p class="fin-dica">A soma por forma (${brl(tot.comissao)}) pode diferir em centavos do total por item (${brl(v.comissao_total)}) por causa do arredondamento de cada item.</p>` : ''}
+    </details>`;
   }
 
   function pctTxt(p) {
@@ -681,7 +876,10 @@ const Financeiro = (() => {
   function imprimirRelatorio() {
     const r = rel.dados;
     if (!r) return;
-    const linhas = r.vendedores.map((v) => `<h2>${esc(v.nome)} — comissão ${brl(v.comissao_total)}</h2>
+    const linhas = rel.visao === 'forma' ? r.vendedores.map((v) => `<h2>${esc(v.nome)} — comissão ${brl(v.comissao_total)}</h2>
+      <table><thead><tr><th>Tipo</th><th>Forma de pagamento</th><th>Vendas</th><th>Base</th><th>%</th><th>Comissão</th></tr></thead><tbody>
+      ${linhasAnalitico(v).map((x) => `<tr><td>${x.tipo}</td><td>${esc(x.forma)}</td><td>${x.vendas}</td><td>${brl(x.base)}</td><td>${pctTxt(x.percentual)}</td><td>${brl(x.comissao)}</td></tr>`).join('')}
+      </tbody></table>`).join('') : r.vendedores.map((v) => `<h2>${esc(v.nome)} — comissão ${brl(v.comissao_total)}</h2>
       <p>Vendas ${brl(v.total_produtos)} (com. ${brl(v.comissao_produtos)}) · Serviços ${brl(v.total_servicos)} (com. ${brl(v.comissao_servicos)})</p>
       <table><thead><tr><th>Data</th><th>Venda</th><th>Cliente</th><th>Item</th><th>Situação</th><th>Valor do item</th><th>%</th><th>Comissão</th></tr></thead><tbody>
       ${v.vendas.map((s) => s.itens.map((i) => `<tr><td>${dataBr(s.data)}</td><td>${esc(MODELO[s.modelo] || s.modelo)} ${s.numero || s.id}</td><td>${esc(s.cliente || 'Consumidor')}</td><td>${esc(i.descricao)}</td><td>${esc((SIT_VENDA[s.situacao] || [''])[0])}</td><td>${brl(i.base)}</td><td>${pctTxt(i.percentual)}</td><td>${brl(i.comissao)}</td></tr>`).join('')).join('')}
@@ -691,7 +889,7 @@ const Financeiro = (() => {
     w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Comissões</title><style>
       body{font-family:Segoe UI,Arial,sans-serif;color:#152033;margin:24px;font-size:12px}h1{font-size:18px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 2px}
       table{width:100%;border-collapse:collapse;margin-top:6px}th,td{border-bottom:1px solid #dde3ee;padding:4px 6px;text-align:left}th{background:#eef2f8}
-      td:nth-child(n+6),th:nth-child(n+6){text-align:right}</style></head><body>
+      td:nth-child(${rel.visao === 'forma' ? 'n+3' : 'n+6'}),th:nth-child(${rel.visao === 'forma' ? 'n+3' : 'n+6'}){text-align:right}</style></head><body>
       <h1>Comissões por vendedor</h1><p>${dataBr(r.de)} a ${dataBr(r.ate)} · ${r.modo === 'recebidas' ? 'Vendas e serviços recebidos' : 'Vendas e serviços finalizados'} · total ${brl(r.totais.comissao)}</p>
       ${linhas}<script>window.onload=()=>window.print()<\/script></body></html>`);
     w.document.close();

@@ -336,6 +336,20 @@ function situacao() {
     instagram_configurado: dados.instagram_configurado === true,
     instagram_expira: dados.instagram_expira || null,
     url_propria: /^https:\/\/[a-z0-9.-]+\/mtgestoronline$/.test(String(dados.url_propria || '')) ? dados.url_propria : '',
+    // Revenda da loja, o pacote de módulos dela (null = todos) e o termo LGPD do primeiro acesso.
+    revenda: dados.revenda && dados.revenda.id ? {
+      id: Number(dados.revenda.id),
+      nome: String(dados.revenda.nome || ''),
+      cnpj: String(dados.revenda.cnpj || ''),
+      senha_definida: dados.revenda.senha_definida === true,
+      ativa: dados.revenda.ativa !== false,
+    } : null,
+    modulos_revenda: Array.isArray(dados.modulos_revenda) ? dados.modulos_revenda.map(String) : null,
+    termo: dados.termo && dados.termo.versao ? {
+      versao: String(dados.termo.versao),
+      aceito: dados.termo.aceito === true,
+      aceito_em: dados.termo.aceito_em || null,
+    } : null,
   };
   if (identidade?.cnpj && dados.cnpj !== identidade.cnpj) {
     return { ...out, liberado: false, status: 'outro_cnpj', mensagem: `A licença guardada é de outro CNPJ. Verificando a base atual… Se persistir, contate a ${CONTATO}.` };
@@ -507,7 +521,34 @@ async function registrarAceiteNcm({ nome, cpf, origem, resumo, termo }) {
   }
 }
 
+/** Texto do termo LGPD e os dados para preencher (empresa e revenda), direto do servidor de licenças. */
+async function termoDados() {
+  const headers = await cabecalhosInstalacao();
+  const res = await fetch(`${LICENCA_URL}/api/termo?aplicacao=${encodeURIComponent(APLICACAO)}`, { headers });
+  const data = await res.json().catch(() => ({}));
+  if (!data || typeof data !== 'object') return { ok: false, error: 'Não foi possível abrir o termo.' };
+  return data;
+}
+
+/** Registra o aceite no servidor de licenças e já relê a licença (o termo passa a constar como aceito). */
+async function termoAceite(body) {
+  const headers = await cabecalhosInstalacao();
+  const res = await fetch(`${LICENCA_URL}/api/termo/aceite?aplicacao=${encodeURIComponent(APLICACAO)}`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!data || typeof data !== 'object') return { ok: false, error: 'Não foi possível registrar o aceite.' };
+  if (data.ok) {
+    try { await verificarAgora(); } catch { /* a próxima verificação traz o aceite */ }
+  }
+  return data;
+}
+
 module.exports = {
+  termoDados,
+  termoAceite,
   LICENCA_URL,
   APLICACAO,
   lerIdentidade,

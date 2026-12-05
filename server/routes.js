@@ -74,6 +74,7 @@ function publicUser(u) {
     nome: u.nome,
     supervisor: !!u.supervisor,
     mtEntradas: isMtEntradas(u),
+    revenda: require('./config').isRevenda(u),
     permissoes: u.permissoes,
     documento: String(u.documento || '').replace(/\D/g, ''),
     temSenha: temSenha(u),
@@ -82,12 +83,12 @@ function publicUser(u) {
 
 /** Supervisor e MT Entradas têm a senha conferida fora da lista de usuários. */
 function temSenha(u) {
-  return u.supervisor || isMtEntradas(u) ? true : !!u.senhaHash;
+  return u.supervisor || isMtEntradas(u) || require('./config').isRevenda(u) ? true : !!u.senhaHash;
 }
 
 /** Lista da tela de login: sem permissões. */
 function usuarioLogin(u) {
-  return { id: u.id, nome: u.nome, supervisor: !!u.supervisor, temSenha: temSenha(u) };
+  return { id: u.id, nome: u.nome, supervisor: !!u.supervisor, revenda: require('./config').isRevenda(u), temSenha: temSenha(u) };
 }
 
 /** Pela internet o combo só mostra quem tem Acesso online. No computador da loja a lista continua completa. */
@@ -138,13 +139,13 @@ async function sincronizarUsuariosDaBase(db, appCfg) {
   })));
   if (rec.changed) {
     for (const u of rec.usuarios) {
-      if (!u.supervisor && !isMtEntradas(u)) u.permissoes = ensureModulos(u.permissoes);
+      if (!u.supervisor && !isMtEntradas(u) && !require('./config').isRevenda(u)) u.permissoes = ensureModulos(u.permissoes);
     }
     usersCfg.usuarios = rec.usuarios;
     saveUsersConfig(appCfg, usersCfg);
   }
   return rec.usuarios
-    .filter((u) => !u.supervisor && !isMtEntradas(u))
+    .filter((u) => !u.supervisor && !isMtEntradas(u) && !require('./config').isRevenda(u))
     .map((u) => ({ id: Number(u.id), ID_FUNCIONARIO: Number(u.id), NOME: u.nome }));
 }
 
@@ -214,6 +215,30 @@ router.get('/licenca', (_req, res) => {
 
 router.post('/licenca/verificar', async (_req, res) => {
   res.json({ ok: true, licenca: await licenca.verificarAgora() });
+});
+
+/** Termo de uso e LGPD do primeiro acesso (texto e aceite ficam no servidor de licenças). */
+router.get('/termo', async (req, res) => {
+  if (!req.usuario || req.usuario.contador) return res.status(403).json({ ok: false, error: 'Sem permissão.' });
+  try {
+    res.json(await licenca.termoDados());
+  } catch (err) {
+    res.json({ ok: false, error: `Não foi possível abrir o termo: ${err.message || 'sem conexão com o servidor de licenças.'}` });
+  }
+});
+
+router.post('/termo/aceite', async (req, res) => {
+  if (!req.usuario || req.usuario.contador) return res.status(403).json({ ok: false, error: 'Sem permissão.' });
+  const b = req.body || {};
+  try {
+    const r = await licenca.termoAceite({
+      versao: b.versao, dono: b.dono, empresa: b.empresa, revenda: b.revenda,
+      usuario: req.usuario.nome, aparelho: String(req.headers['user-agent'] || '').slice(0, 300),
+    });
+    res.json(r.ok ? { ...r, licenca: licenca.situacao() } : r);
+  } catch (err) {
+    res.json({ ok: false, error: `Não foi possível registrar o aceite: ${err.message || 'sem conexão com o servidor de licenças.'}` });
+  }
 });
 
 router.post('/licenca/solicitar', somenteServidorLocal, async (req, res) => {
@@ -455,7 +480,7 @@ router.get('/funcionarios', async (req, res) => {
     const list = listaLogin(
       loadUsersConfig(appCfg).usuarios
         .filter((u) => (u.mtEntradas ? pacoteEntrada : true)
-          && (u.supervisor || isMtEntradas(u) || idsAtivos.has(Number(u.id)))),
+          && (u.supervisor || isMtEntradas(u) || require('./config').isRevenda(u) || idsAtivos.has(Number(u.id)))),
       req
     );
 
@@ -463,7 +488,7 @@ router.get('/funcionarios', async (req, res) => {
   } catch (err) {
     const appCfg = loadAppConfig();
     const list = listaLogin(
-      loadUsersConfig(appCfg).usuarios.filter((u) => u.supervisor || isMtEntradas(u)),
+      loadUsersConfig(appCfg).usuarios.filter((u) => u.supervisor || isMtEntradas(u) || require('./config').isRevenda(u)),
       req
     );
     res.json({ ok: false, error: err.message, funcionarios: list });
@@ -489,7 +514,7 @@ router.get('/usuarios', somenteSupervisor, async (req, res) => {
   const cfg = loadUsersConfig(appCfg);
   const visiveis = sincronizou
     ? cfg.usuarios
-    : cfg.usuarios.filter((u) => u.supervisor || isMtEntradas(u));
+    : cfg.usuarios.filter((u) => u.supervisor || isMtEntradas(u) || require('./config').isRevenda(u));
   res.json({ ok: true, usuarios: visiveis.map(publicUser), modulos: MODULOS });
 });
 
@@ -543,6 +568,8 @@ router.post('/usuarios', somenteSupervisor, async (req, res) => {
         })(),
       };
     }
+    // Usuário da revenda: acesso a tudo (o pacote da revenda é que limita), não muda pela lista.
+    if (require('./config').isRevenda(prev)) return prev;
     if (isMtEntradas(prev)) {
       const enviado = enviados.get(Number(prev.id));
       const origem = enviado?.permissoes ? { permissoes: enviado.permissoes } : prev;

@@ -74,6 +74,18 @@
   .os-perfis .chk { font-weight: 650; }
   .ficha-pane > h3:first-child { margin-top: .2rem; }
   .tabs { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: .85rem; }
+  .mr-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .4rem; margin-top: .6rem; }
+  .mr-item { display: flex; align-items: center; gap: .5rem; padding: .45rem .6rem; border: 1px solid #e6ebf2; border-radius: 10px; font-size: 14px; flex-direction: row; }
+  .mr-item input { width: auto; margin: 0; }
+  .fr-chips { display: inline-flex; gap: .3rem; flex-wrap: wrap; }
+  #fr-situacao .fr-chip { border: 1px solid #e6ebf2; background: #fff; color: #5c6b80; border-radius: 999px; padding: .4rem .85rem; cursor: pointer; font: inherit; font-weight: 600; font-size: 14px; }
+  #fr-situacao .fr-chip.on { background: #121a2b; color: #fff; border-color: #121a2b; }
+  .fr-totais { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; margin: .6rem 0; }
+  .fr-kpi { background: #fff; border: 1px solid #e6ebf2; border-radius: 12px; padding: .6rem .8rem; display: grid; gap: .15rem; }
+  .fr-kpi span { font-size: 12px; color: #5c6b80; font-weight: 600; }
+  .fr-kpi b { font-size: 1.15rem; }
+  .fr-kpi.alerta b { color: #dc2626; }
+  .fr-kpi.ok b { color: #15803d; }
   .tab { border: 1px solid #e6ebf2; background: #fff; border-radius: 999px; padding: .4rem .85rem; cursor: pointer; font-weight: 600; color: #5c6b80; }
   .tab.active { background: #121a2b; color: #fff; border-color: #121a2b; }
   .tab .n { display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; margin-left: .35rem; padding: 0 .35rem; border-radius: 999px; background: #eef2f6; color: #3d4c63; font-size: 12px; }
@@ -236,6 +248,8 @@
       <button class="side-link" id="btn-contadores" data-tela="contadores" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h5"/></svg>Contadores</button>
       <button class="side-link" id="btn-empresas" data-tela="empresas" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V7l8-3 8 3v13"/><path d="M9 20v-5h6v5"/></svg>Empresas online</button>
       <button class="side-link" id="btn-revendas" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10h16l-1 9H5z"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Revendas</button>
+      <button class="side-link" id="btn-finrev" data-tela="finrev" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg>Financeiro revendas</button>
+      <button class="side-link" id="btn-termos" data-tela="termos" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13l2 2 4-4"/></svg>Termos LGPD</button>
       <button class="side-link" id="btn-teste" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 8v5l3 2"/></svg>Teste grátis</button>
       <button class="side-link" id="btn-sup" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Senha do supervisor</button>
       <button class="side-link" id="btn-meus" data-tela="meus" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3"/><path d="M5 19c.8-3.2 3.2-5 7-5s6.2 1.8 7 5"/></svg>Seus clientes</button>
@@ -289,6 +303,28 @@
     <p class="hint" id="contador-ola"></p>
     <p class="hint">Online indica o Gestor Estoque aberto e conectado à internet no computador da loja. Acessar loja abre direto o login do contador.</p>
     <div class="mini" id="contador-clientes-wrap"><p>Nenhuma empresa vinculada.</p></div>
+  </section>
+  <section id="painel-termos" hidden>
+    <div class="sec-head">
+      <label class="busca-wrap" style="max-width:420px"><input id="termos-busca" type="search" placeholder="Buscar empresa, CNPJ, responsável ou revenda" /></label>
+      <button class="btn white sm" id="termos-atualizar" type="button">Atualizar</button>
+    </div>
+    <p class="hint">Cada linha é um aceite do termo de uso e LGPD feito no primeiro acesso do Gestor, com os dados validados (CPF pelos dígitos, CNPJ na Receita), IP, aparelho e o hash do texto aceito. <span id="termos-versao"></span></p>
+    <div class="mini" id="termos-wrap"><p>Carregando…</p></div>
+  </section>
+  <section id="painel-finrev" hidden>
+    <div class="sec-head">
+      <div class="fr-chips" id="fr-situacao">
+        <button class="fr-chip on" type="button" data-sit="abertas">Em aberto</button>
+        <button class="fr-chip" type="button" data-sit="vencidas">Vencidas</button>
+        <button class="fr-chip" type="button" data-sit="recebidas">Recebidas</button>
+        <button class="fr-chip" type="button" data-sit="todas">Todas</button>
+      </div>
+      <select id="fr-revenda" style="max-width:280px"></select>
+      <button class="btn primary sm" id="fr-nova" type="button" style="margin-left:auto">+ Lançar parcelas</button>
+    </div>
+    <div class="fr-totais" id="fr-totais"></div>
+    <div class="mini" id="fr-wrap"><p>Carregando…</p></div>
   </section>
   <section id="painel-cadastro" hidden>
     <div class="lista">
@@ -690,6 +726,46 @@
   </div>
 </dialog>
 
+<dialog id="dlg-modulos-rev">
+  <div class="dlg-head"><div class="dlg-titulo"><h2 id="mr-titulo">Módulos da revenda</h2><div class="sub">O que os clientes desta revenda podem usar no Gestor. Estoque e Usuários ficam sempre. Base para os pacotes básico e avançado.</div></div></div>
+  <div class="dlg-body">
+    <label class="mr-item mr-todos"><input type="checkbox" id="mr-todos" /> <b>Todos os módulos (sem limitar)</b></label>
+    <div class="mr-lista" id="mr-lista"></div>
+  </div>
+  <div class="dlg-foot"><button class="btn ghost" id="mr-fechar" type="button">Cancelar</button><button class="btn primary" id="mr-salvar" type="button">Salvar</button></div>
+</dialog>
+
+<dialog id="dlg-fr-lancar">
+  <div class="dlg-head"><div class="dlg-titulo"><h2>Lançar parcelas</h2><div class="sub">Cobrança da revenda (mensalidade, implantação…).</div></div></div>
+  <div class="dlg-body">
+    <label>Revenda<select id="frl-revenda"></select></label>
+    <div class="grid2">
+      <label>Descrição<input id="frl-desc" maxlength="120" /></label>
+      <label>Valor de cada parcela (R$)<input id="frl-valor" inputmode="decimal" placeholder="0,00" /></label>
+      <label>Quantidade de parcelas<input id="frl-qtd" type="number" min="1" max="60" value="1" /></label>
+      <label>Primeiro vencimento<input id="frl-venc" type="date" /></label>
+      <label>Intervalo<select id="frl-int"><option value="mensal">Mensal (mesmo dia)</option><option value="15">15 em 15 dias</option><option value="30">30 em 30 dias</option></select></label>
+      <label>Observação<input id="frl-obs" maxlength="300" /></label>
+    </div>
+    <div class="erro" id="frl-erro"></div>
+  </div>
+  <div class="dlg-foot"><button class="btn ghost" type="button" data-fechar-dlg>Cancelar</button><button class="btn primary" id="frl-ok" type="button">Lançar</button></div>
+</dialog>
+
+<dialog id="dlg-fr-receber">
+  <div class="dlg-head"><div class="dlg-titulo"><h2>Receber parcela</h2></div></div>
+  <div class="dlg-body">
+    <div class="grid2">
+      <label>Data do recebimento<input id="frr-data" type="date" /></label>
+      <label>Valor recebido (em branco = valor da parcela)<input id="frr-valor" inputmode="decimal" placeholder="0,00" /></label>
+      <label>Forma<select id="frr-forma"><option>PIX</option><option>Boleto</option><option>Transferência</option><option>Dinheiro</option><option>Cartão</option></select></label>
+      <label>Observação<input id="frr-obs" maxlength="300" /></label>
+    </div>
+    <div class="erro" id="frr-erro"></div>
+  </div>
+  <div class="dlg-foot"><button class="btn ghost" type="button" data-fechar-dlg>Cancelar</button><button class="btn primary" id="frr-ok" type="button">Receber</button></div>
+</dialog>
+
 <dialog id="dlg-contador">
   <div class="dlg-head">
     <div class="dlg-titulo"><h2 id="c-titulo">Contador</h2></div>
@@ -925,6 +1001,8 @@ function irPara(tela) {
     empresas: 'painel-empresas',
     contadores: 'painel-contadores',
     meus: 'painel-contador-clientes',
+    termos: 'painel-termos',
+    finrev: 'painel-finrev',
   };
   const titulos = {
     clientes: ['Licenças', 'Gestão de Acessos'],
@@ -932,8 +1010,10 @@ function irPara(tela) {
     empresas: ['Empresas online', 'Gestores com internet'],
     contadores: ['Contadores', 'Escritórios responsáveis'],
     meus: ['Seus clientes', 'Empresas em que você é o responsável'],
+    termos: ['Termos LGPD', 'Aceites do primeiro acesso'],
+    finrev: ['Financeiro revendas', 'Parcelas das revendas em teste'],
   };
-  ['painel-licencas', 'painel-cadastro', 'painel-empresas', 'painel-contadores', 'painel-contador-clientes'].forEach((id) => {
+  ['painel-licencas', 'painel-cadastro', 'painel-empresas', 'painel-contadores', 'painel-contador-clientes', 'painel-termos', 'painel-finrev'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = id !== mapa[tela];
   });
@@ -953,6 +1033,8 @@ function irPara(tela) {
   if (tela === 'empresas') carregarEmpresas();
   if (tela === 'contadores') carregarContadores();
   if (tela === 'meus') carregarClientesContador();
+  if (tela === 'termos') carregarTermos();
+  if (tela === 'finrev') carregarFinRevendas();
   if (tela === 'clientes' || tela === 'cadastro') carregar();
   clearInterval(timerContadorClientes);
   timerContadorClientes = tela === 'meus'
@@ -970,7 +1052,7 @@ function mostrarApp(logado) {
   if (!logado) return;
   const entradas = st.papel === 'entradas';
   const contador = st.papel === 'contador';
-  ['btn-revendas', 'btn-teste', 'btn-sup', 'btn-novo', 'btn-contadores', 'btn-empresas', 'btn-clientes', 'btn-cadastro'].forEach((id) => {
+  ['btn-revendas', 'btn-teste', 'btn-sup', 'btn-novo', 'btn-contadores', 'btn-empresas', 'btn-clientes', 'btn-cadastro', 'btn-finrev', 'btn-termos'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = entradas || contador;
   });
@@ -1001,6 +1083,8 @@ $('#btn-empresas')?.addEventListener('click', () => irPara('empresas'));
 $('#btn-clientes')?.addEventListener('click', () => irPara('clientes'));
 $('#btn-cadastro')?.addEventListener('click', () => irPara('cadastro'));
 $('#btn-meus')?.addEventListener('click', () => irPara('meus'));
+$('#btn-termos')?.addEventListener('click', () => irPara('termos'));
+$('#btn-finrev')?.addEventListener('click', () => irPara('finrev'));
 $('#btn-menu')?.addEventListener('click', () => document.body.classList.add('side-open'));
 $('#side-backdrop')?.addEventListener('click', () => document.body.classList.remove('side-open'));
 $('#btn-sino')?.addEventListener('click', () => {
@@ -1220,7 +1304,7 @@ async function carregarRevendas() {
     ? st.revendas.map((v) => `<tr data-id="${v.id}">
         <td>${v.id}</td><td><b>${esc(v.nome)}</b></td><td>${fmtCnpj(v.cnpj)}</td><td class="col-hide">${esc(v.contato || '—')}</td>
         <td>${v.clientes}</td><td><span class="badge ${v.ativo ? 'b-liberado' : 'b-bloqueado'}">${v.ativo ? 'Ativa' : 'Inativa'}</span><div class="sub">${!v.senha_definida ? 'Sem senha' : (v.senha_temporaria ? 'Senha temporária' : 'Senha definida')}</div></td>
-        <td class="acoes"><button class="btn sm ghost" data-r="editar">Editar</button>${v.clientes ? '' : '<button class="btn sm danger" data-r="excluir">Excluir</button>'}</td>
+        <td class="acoes"><button class="btn sm ghost" data-r="link" title="Link para a revenda definir a senha">Link de senha</button><button class="btn sm ghost" data-r="modulos" title="Módulos que os clientes desta revenda podem usar">Módulos</button><button class="btn sm ghost" data-r="editar">Editar</button>${v.clientes ? '' : '<button class="btn sm danger" data-r="excluir">Excluir</button>'}</td>
       </tr>`).join('')
     : '<tr><td colspan="7" class="sub">Nenhuma revenda cadastrada.</td></tr>';
   $('#r-sem').textContent = r.sem_revenda ? `${r.sem_revenda} cliente(s) sem revenda.` : '';
@@ -2152,6 +2236,161 @@ abrirCliente = async function (cli) {
   await carregarContadores();
   return abrirClienteOriginal(cli);
 };
+
+// ─── Revendas: link de senha, pacote de módulos; Termos LGPD; Financeiro das revendas ───
+const fmtCpf = (c) => { const d = String(c || '').replace(/\D/g, ''); return d.length === 11 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}` : (c || ''); };
+const brlAdm = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const dataBrAdm = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—');
+
+async function linkSenhaRevenda(v) {
+  if (!confirm(`Gerar o link para ${v.nome} definir a senha? Vale por 7 dias e só uma vez. Um link anterior deixa de valer.`)) return;
+  const r = await api(`/revendas/${v.id}/convite`, { method: 'POST', body: {} });
+  if (!r.ok) { toast(r.error || 'Falha ao gerar o link.', true); return; }
+  try { await navigator.clipboard.writeText(r.link); } catch { /* sem área de transferência */ }
+  const aviso = $('#r-senha-aviso');
+  if (aviso) {
+    aviso.hidden = false;
+    aviso.innerHTML = `Link de ${esc(r.revenda_nome)} (copiado): <a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.link)}</a><br>Vale até ${fmtData(r.expira)}. Envie para a revenda. Depois de definir a senha, ela entra no Gestor dos clientes dela como o usuário <b>Revenda ${esc(r.revenda_nome)}</b>.`;
+  }
+  toast('Link gerado e copiado.');
+}
+
+async function modulosRevenda(v) {
+  const r = await api(`/revendas/${v.id}/modulos`);
+  if (!r.ok) { toast(r.error || 'Falha.', true); return; }
+  const dlg = $('#dlg-modulos-rev');
+  $('#mr-titulo').textContent = `Módulos de ${v.nome}`;
+  const todos = !Array.isArray(r.modulos);
+  const marcados = new Set(r.modulos || []);
+  $('#mr-todos').checked = todos;
+  $('#mr-lista').innerHTML = r.disponiveis.map((m) => `<label class="mr-item"><input type="checkbox" value="${esc(m.chave)}" ${todos || marcados.has(m.chave) ? 'checked' : ''} ${todos ? 'disabled' : ''}/> ${esc(m.nome)}</label>`).join('');
+  $('#mr-todos').onchange = (e) => { $$('#mr-lista input').forEach((i) => { i.disabled = e.target.checked; if (e.target.checked) i.checked = true; }); };
+  $('#mr-salvar').onclick = async () => {
+    const body = $('#mr-todos').checked ? { todos: true } : { modulos: $$('#mr-lista input:checked').map((i) => i.value) };
+    const rr = await api(`/revendas/${v.id}/modulos`, { method: 'PUT', body });
+    if (!rr.ok) { toast(rr.error || 'Falha ao salvar.', true); return; }
+    toast('Módulos da revenda salvos. Os Gestores dos clientes recebem na próxima verificação da licença.');
+    dlg.close();
+  };
+  dlg.showModal();
+}
+
+$('#r-lista').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-r="link"], button[data-r="modulos"]');
+  if (!btn) return;
+  e.stopImmediatePropagation();
+  const v = st.revendas.find((x) => String(x.id) === btn.closest('tr').dataset.id);
+  if (!v) return;
+  if (btn.dataset.r === 'link') linkSenhaRevenda(v);
+  else modulosRevenda(v);
+}, true);
+$('#mr-fechar')?.addEventListener('click', () => $('#dlg-modulos-rev').close());
+
+/* Termos LGPD */
+async function carregarTermos() {
+  const wrap = $('#termos-wrap');
+  const q = $('#termos-busca')?.value || '';
+  const r = await api(`/termos?q=${encodeURIComponent(q)}`);
+  if (!r.ok) { wrap.innerHTML = `<p>${esc(r.error || 'Falha ao listar.')}</p>`; return; }
+  $('#termos-versao').textContent = `Versão atual do termo: ${r.versao_atual}`;
+  wrap.innerHTML = r.termos.length ? `<table><thead><tr><th>Aceito em</th><th>Empresa</th><th>Responsável</th><th>Revenda</th><th>Registro</th></tr></thead><tbody>${r.termos.map((t) => `<tr>
+    <td>${fmtData(t.criado_em)}<div class="sub">versão ${esc(t.versao)}</div></td>
+    <td><b>${esc(t.empresa_razao || t.fantasia || '')}</b><div class="sub">${fmtCnpj(t.empresa_cnpj)}</div><div class="sub">Receita: ${esc(t.empresa_receita || '—')}</div></td>
+    <td>${esc(t.dono_nome || '')}<div class="sub">CPF ${fmtCpf(t.dono_cpf)}</div></td>
+    <td>${t.revenda_razao ? `<b>${esc(t.revenda_razao)}</b><div class="sub">${fmtCnpj(t.revenda_cnpj)}</div><div class="sub">${esc(t.revenda_resp_nome || '')} · CPF ${fmtCpf(t.revenda_resp_cpf)}</div><div class="sub">Receita: ${esc(t.revenda_receita || '—')}</div>` : '<span class="sub">Sem revenda</span>'}</td>
+    <td><div class="sub">Usuário ${esc(t.usuario || '—')}</div><div class="sub">IP ${esc(t.ip || '—')}${t.pais ? ` · ${esc(t.pais)}` : ''}</div><div class="sub" title="${esc(t.aparelho || '')}">${esc(String(t.aparelho || '').slice(0, 60))}</div><div class="sub" title="Hash do texto aceito">${esc(String(t.termo_hash || '').slice(0, 16))}…</div></td>
+  </tr>`).join('')}</tbody></table>` : '<p>Nenhum termo aceito ainda.</p>';
+}
+$('#termos-atualizar')?.addEventListener('click', carregarTermos);
+let timerTermos = 0;
+$('#termos-busca')?.addEventListener('input', () => { clearTimeout(timerTermos); timerTermos = setTimeout(carregarTermos, 300); });
+
+/* Financeiro das revendas */
+const finRev = { situacao: 'abertas', revenda: '' };
+async function carregarFinRevendas() {
+  const sel = $('#fr-revenda');
+  if (sel && !sel.dataset.ok) {
+    sel.innerHTML = '<option value="">Todas as revendas</option>' + (st.revendas || []).map((v) => `<option value="${v.id}">${v.id} · ${esc(v.nome)}</option>`).join('');
+    sel.dataset.ok = '1';
+    sel.value = finRev.revenda;
+  }
+  const r = await api(`/revendas-financeiro?${new URLSearchParams(finRev)}`);
+  const wrap = $('#fr-wrap');
+  if (!r.ok) { wrap.innerHTML = `<p>${esc(r.error || 'Falha.')}</p>`; return; }
+  $('#fr-totais').innerHTML = `<div class="fr-kpi"><span>Em aberto</span><b>${brlAdm(r.totais.aberto)}</b></div>
+    <div class="fr-kpi alerta"><span>Vencido</span><b>${brlAdm(r.totais.vencido)}</b></div>
+    <div class="fr-kpi ok"><span>Recebido no mês</span><b>${brlAdm(r.totais.recebido_mes)}</b></div>`;
+  wrap.innerHTML = r.parcelas.length ? `<table><thead><tr><th>Vencimento</th><th>Revenda</th><th>Descrição</th><th style="text-align:right">Valor</th><th>Situação</th><th></th></tr></thead><tbody>${r.parcelas.map((p) => {
+    const vencida = !p.pago_em && p.vencimento < r.hoje;
+    const sit = p.pago_em ? `<span class="badge b-liberado">Recebida</span><div class="sub">${dataBrAdm(p.pago_em)} · ${brlAdm(p.valor_pago)}${p.forma ? ` · ${esc(p.forma)}` : ''}</div>`
+      : `<span class="badge ${vencida ? 'b-bloqueado' : 'b-pendente'}">${vencida ? 'Vencida' : 'Em aberto'}</span>`;
+    return `<tr data-id="${p.id}"><td>${dataBrAdm(p.vencimento)}</td><td>${esc(p.revenda_nome || `Revenda ${p.revenda_id}`)}</td><td>${esc(p.descricao)}${p.obs ? `<div class="sub">${esc(p.obs)}</div>` : ''}</td>
+      <td style="text-align:right">${brlAdm(p.valor)}</td><td>${sit}</td>
+      <td class="acoes">${p.pago_em ? '<button class="btn sm ghost" data-fr="estornar">Estornar</button>' : '<button class="btn sm primary" data-fr="receber">Receber</button><button class="btn sm danger" data-fr="excluir">Excluir</button>'}</td></tr>`;
+  }).join('')}</tbody></table>` : '<p>Nenhuma parcela neste filtro.</p>';
+}
+$$('#fr-situacao [data-sit]').forEach((b) => b.addEventListener('click', () => {
+  finRev.situacao = b.dataset.sit;
+  $$('#fr-situacao [data-sit]').forEach((x) => x.classList.toggle('on', x === b));
+  carregarFinRevendas();
+}));
+$('#fr-revenda')?.addEventListener('change', (e) => { finRev.revenda = e.target.value; carregarFinRevendas(); });
+$('#fr-wrap')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-fr]');
+  if (!b) return;
+  const id = b.closest('tr').dataset.id;
+  if (b.dataset.fr === 'excluir') {
+    if (!confirm('Excluir esta parcela?')) return;
+    const r = await api(`/parcelas/${id}`, { method: 'DELETE' });
+    if (!r.ok) { toast(r.error || 'Falha.', true); return; }
+    toast('Parcela excluída.');
+  } else if (b.dataset.fr === 'estornar') {
+    if (!confirm('Estornar o recebimento desta parcela? Ela volta a ficar em aberto.')) return;
+    const r = await api(`/parcelas/${id}/estornar`, { method: 'POST', body: {} });
+    if (!r.ok) { toast(r.error || 'Falha.', true); return; }
+    toast('Recebimento estornado.');
+  } else {
+    const dlg = $('#dlg-fr-receber');
+    $('#frr-data').value = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+    $('#frr-valor').value = '';
+    $('#frr-forma').value = 'PIX';
+    $('#frr-obs').value = '';
+    $('#frr-erro').textContent = '';
+    $('#frr-ok').onclick = async () => {
+      const valor = String($('#frr-valor').value || '').replace(/\./g, '').replace(',', '.');
+      const r = await api(`/parcelas/${id}/receber`, { method: 'POST', body: { data: $('#frr-data').value, valor: valor ? Number(valor) : null, forma: $('#frr-forma').value, obs: $('#frr-obs').value } });
+      if (!r.ok) { $('#frr-erro').textContent = r.error || 'Falha.'; return; }
+      dlg.close();
+      toast('Parcela recebida.');
+      carregarFinRevendas();
+    };
+    dlg.showModal();
+    return;
+  }
+  carregarFinRevendas();
+});
+$('#fr-nova')?.addEventListener('click', () => {
+  const dlg = $('#dlg-fr-lancar');
+  $('#frl-revenda').innerHTML = (st.revendas || []).map((v) => `<option value="${v.id}" ${String(v.id) === finRev.revenda ? 'selected' : ''}>${v.id} · ${esc(v.nome)}</option>`).join('');
+  $('#frl-desc').value = 'Mensalidade';
+  $('#frl-valor').value = '';
+  $('#frl-qtd').value = '1';
+  $('#frl-venc').value = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  $('#frl-int').value = 'mensal';
+  $('#frl-obs').value = '';
+  $('#frl-erro').textContent = '';
+  $('#frl-ok').onclick = async () => {
+    const valor = Number(String($('#frl-valor').value || '').replace(/\./g, '').replace(',', '.'));
+    const body = { descricao: $('#frl-desc').value, valor, quantidade: Number($('#frl-qtd').value) || 1, vencimento: $('#frl-venc').value, intervalo: $('#frl-int').value, obs: $('#frl-obs').value };
+    const r = await api(`/revendas/${$('#frl-revenda').value}/parcelas`, { method: 'POST', body });
+    if (!r.ok) { $('#frl-erro').textContent = r.error || 'Falha.'; return; }
+    dlg.close();
+    toast(`${r.lancadas} parcela(s) lançada(s).`);
+    carregarFinRevendas();
+  };
+  dlg.showModal();
+});
+$$('[data-fechar-dlg]').forEach((b) => b.addEventListener('click', () => b.closest('dialog')?.close()));
 
 </script>
 </body>

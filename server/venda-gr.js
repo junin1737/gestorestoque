@@ -95,12 +95,36 @@ async function lerItemFiscal(tx, idIdentificador) {
   };
 }
 
-/** Caixa do PDV aberto (o mais recente). Sem caixa aberto a venda em dinheiro entra direto no Caixa Geral. */
-async function caixaPdvAberto(tx) {
+/**
+ * Caixa do PDV em que a venda entra. Com idPdvMov, é aquele caixa (precisa estar aberto): com mais de um terminal,
+ * o vendedor escolhe o caixa dele. Sem idPdvMov, o aberto mais recente. Sem caixa aberto, o dinheiro entra no Caixa Geral.
+ */
+async function caixaPdvAberto(tx, idPdvMov) {
   if (!hasTable('TB_PDV_MOV')) return null;
+  if (num(idPdvMov)) {
+    const r = await query(tx, 'SELECT ID_PDV_MOV, ID_PDV, DT_HR_FECHAMENTO FROM TB_PDV_MOV WHERE ID_PDV_MOV = ?', [num(idPdvMov)]);
+    if (!r.length) throw new Error('Caixa do PDV não encontrado.');
+    if (r[0].DT_HR_FECHAMENTO) throw new Error(`O caixa ${pad(num(r[0].ID_PDV), 3)} foi fechado. Escolha um caixa aberto ou abra o caixa no Clipp.`);
+    return { id: num(r[0].ID_PDV_MOV), pdv: num(r[0].ID_PDV) };
+  }
   const rows = await query(tx, `
     SELECT FIRST 1 ID_PDV_MOV, ID_PDV FROM TB_PDV_MOV WHERE DT_HR_FECHAMENTO IS NULL ORDER BY ID_PDV_MOV DESC`);
   return rows.length ? { id: num(rows[0].ID_PDV_MOV), pdv: num(rows[0].ID_PDV) } : null;
+}
+
+/** Caixas do PDV abertos agora, com o terminal e quem abriu. */
+async function caixasAbertos(db) {
+  if (!hasTable('TB_PDV_MOV')) return [];
+  const rows = await query(db, `
+    SELECT M.ID_PDV_MOV, M.ID_PDV, M.DT_HR_ABERTURA, TRIM(F.NOME) AS OPERADOR
+    FROM TB_PDV_MOV M LEFT JOIN TB_FUNCIONARIO F ON F.ID_FUNCIONARIO = M.ID_FUNC_ABERTURA
+    WHERE M.DT_HR_FECHAMENTO IS NULL ORDER BY M.ID_PDV, M.ID_PDV_MOV DESC`);
+  return rows.map((r) => ({
+    id: num(r.ID_PDV_MOV),
+    pdv: num(r.ID_PDV),
+    operador: String(r.OPERADOR || '').trim(),
+    abertura: r.DT_HR_ABERTURA instanceof Date ? r.DT_HR_ABERTURA.toISOString() : null,
+  }));
 }
 
 async function formaNfce(tx, codigo) {
@@ -168,7 +192,7 @@ async function gravarVendaGR(db, dados) {
     const plano = await fb.contasPlano(tx);
     const emitente = await lerEmitente(tx);
     const cliente = await documentoCliente(tx, num(dados.idCliente));
-    const pdv = await caixaPdvAberto(tx);
+    const pdv = await caixaPdvAberto(tx, dados.idPdvMov);
 
     // Itens com valores e tributação
     const itens = [];
@@ -385,4 +409,4 @@ async function gravarVendaGR(db, dados) {
   }, { waitTimeout: 10 });
 }
 
-module.exports = { gravarVendaGR, chaveGr };
+module.exports = { gravarVendaGR, chaveGr, caixasAbertos };

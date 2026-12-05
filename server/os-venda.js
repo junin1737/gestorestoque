@@ -62,11 +62,13 @@ async function opcoes(idCliente) {
       SELECT ID_FUNCIONARIO, TRIM(COALESCE(NULLIF(TRIM(APELIDO), ''), NOME)) AS NOME FROM TB_FUNCIONARIO
       WHERE COALESCE(STATUS, 'A') <> 'I' ORDER BY 2`);
     const pdv = await query(db, 'SELECT FIRST 1 ID_PDV_MOV, ID_PDV FROM TB_PDV_MOV WHERE DT_HR_FECHAMENTO IS NULL ORDER BY ID_PDV_MOV DESC');
+    const caixas = await require('./venda-gr').caixasAbertos(db);
     return {
       ativo: cfg.os_finaliza_gr,
       parcelas,
       funcionarios: funcs.map((f) => ({ id: num(f.ID_FUNCIONARIO), nome: String(f.NOME || '').trim() })),
       caixa_aberto: pdv.length ? { id: num(pdv[0].ID_PDV_MOV), pdv: num(pdv[0].ID_PDV) } : null,
+      caixas,
       credito: num(idCliente) ? await require('./clientes').creditoCliente(db, idCliente) : null,
     };
   });
@@ -93,6 +95,10 @@ async function finalizar(idOs, body, usuario) {
     if (doc.importada) throw new Error('O pedido desta O.S já foi importado na venda gerencial.');
     if (!(doc.itens || []).length) throw new Error('Informe ao menos um produto ou serviço para finalizar a O.S.');
     const caixa = await query(db, 'SELECT FIRST 1 ID_PDV_MOV FROM TB_PDV_MOV WHERE DT_HR_FECHAMENTO IS NULL');
+    if (num(body?.id_pdv_mov)) {
+      const escolhido = await query(db, 'SELECT ID_PDV_MOV FROM TB_PDV_MOV WHERE ID_PDV_MOV = ? AND DT_HR_FECHAMENTO IS NULL', [num(body.id_pdv_mov)]);
+      if (!escolhido.length) throw new Error('O caixa escolhido foi fechado. Escolha outro caixa aberto ou abra o caixa no Clipp.');
+    }
     if (!caixa.length) throw new Error('Caixa fechado. Abra o caixa no PDV do Clipp e clique em Finalizar como venda de novo.');
     const calc = os._calcular(doc);
     const total = r2(calc.totais.total);
@@ -119,6 +125,7 @@ async function finalizar(idOs, body, usuario) {
       frete: r2(num(doc.frete) + num(doc.deslocamento)),
       obs,
       idPedido: doc.id_pedido || null,
+      idPdvMov: num(body?.id_pdv_mov) || null,
       itens: calc.itens.map((it) => ({
         id_identificador: it.id_identificador,
         qtd: it.qtd,
@@ -175,4 +182,4 @@ async function statusFinalizada(db) {
   return final ? { id: num(final.ID_STATUS) } : null;
 }
 
-module.exports = { opcoes, finalizar, garantirColunas, _conferirLimite: conferirLimite };
+module.exports = { opcoes, finalizar, garantirColunas, conferirLimite, _conferirLimite: conferirLimite };

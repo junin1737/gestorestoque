@@ -1,0 +1,22 @@
+/* Termo de uso e LGPD do primeiro acesso */
+.termo-dlg { border: 0; padding: 0; border-radius: 18px; width: min(860px, calc(100vw - 20px)); height: min(92vh, 900px); display: flex; flex-direction: column; background: var(--bg-elev); color: var(--text); box-shadow: 0 24px 60px rgba(10, 20, 40, .35); }
+.termo-dlg[open] { display: flex; }
+.termo-dlg::backdrop { background: rgba(8, 15, 30, .55); backdrop-filter: blur(4px); }
+.termo-dlg > header { padding: 18px 22px 10px; border-bottom: 1px solid var(--border); }
+.termo-dlg > header h2 { margin: 0; font-size: 1.2rem; }
+.termo-dlg > header p { margin: 4px 0 0; color: var(--muted); font-size: .88rem; }
+.termo-corpo { flex: 1; overflow: auto; padding: 16px 22px; display: grid; gap: 18px; align-content: start; }
+.termo-texto { margin: 0; white-space: pre-wrap; font-family: inherit; font-size: .88rem; line-height: 1.55; color: var(--text); }
+.termo-dados { display: grid; gap: 12px; padding: 16px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 6%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }
+.termo-dados h3 { margin: 0; font-size: 1rem; }
+.termo-dados fieldset { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin: 0; display: grid; gap: 8px; grid-template-columns: 1fr 1fr; background: var(--bg-elev); }
+.termo-dados legend { font-weight: 700; font-size: .85rem; padding: 0 6px; }
+.termo-dados label { margin: 0; }
+.termo-alerta { margin: 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, #f59e0b 15%, transparent); color: var(--text); font-size: .84rem; font-weight: 600; }
+.termo-check { display: flex !important; gap: 10px; align-items: flex-start; color: var(--text) !important; font-size: .9rem; }
+.termo-check input { width: auto; margin-top: 3px; }
+.termo-erro { margin: 0; color: var(--danger); font-weight: 600; min-height: 1em; }
+.termo-dlg > footer { display: flex; gap: 8px; align-items: center; padding: 12px 22px; border-top: 1px solid var(--border); }
+.termo-esp { flex: 1; }
+@media (max-width: 640px) { .termo-dados fieldset { grid-template-columns: 1fr; } }
+.termo-dlg .termo-texto { max-height: none; overflow: visible; background: none; border: 0; padding: 0; box-shadow: none; }

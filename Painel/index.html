@@ -15,7 +15,9 @@
   <link rel="stylesheet" href="styles.css?v=317" />
   <link rel="stylesheet" href="dashboard.css?v=3" />
   <link rel="stylesheet" href="os.css?v=11" />
-  <link rel="stylesheet" href="financeiro.css?v=4" />
+  <link rel="stylesheet" href="financeiro.css?v=6" />
+  <link rel="stylesheet" href="venda-rapida.css?v=2" />
+  <link rel="stylesheet" href="termo.css?v=1" />
   <link rel="stylesheet" href="clientes.css?v=2" />
   <link rel="stylesheet" href="estoque.css?v=7" />
   <link rel="stylesheet" href="importacao-nfe.css?v=259" />
@@ -180,6 +182,10 @@
           <button class="nav-btn" data-page="servicos" id="nav-servicos" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.3 5.3L3.5 17.5a1.4 1.4 0 0 0 0 2l1 1a1.4 1.4 0 0 0 2 0l5.9-5.9a4 4 0 0 0 5.3-5.3l-2.5 2.5-2.3-.5-.5-2.3z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>
             Serviços
+          </button>
+          <button class="nav-btn" data-page="venda-rapida" id="nav-venda-rapida" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h2l2.2 10.2a1.5 1.5 0 0 0 1.5 1.2h7.6a1.5 1.5 0 0 0 1.5-1.1L20.5 8H7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.3" fill="currentColor"/><circle cx="17" cy="20" r="1.3" fill="currentColor"/><path d="M13 3v4M11 5h4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+            Venda rápida
           </button>
           <button class="nav-btn" data-page="faturamento" id="nav-faturamento" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l5 5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M14 3.5V9h5M8.5 13h7M8.5 16.5h5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
@@ -1031,6 +1037,10 @@
           <div id="fin-raiz"></div>
         </div>
 
+        <div id="page-venda-rapida" class="page" hidden>
+          <div id="vr-raiz"></div>
+        </div>
+
         <div id="page-comissoes" class="page" hidden>
           <div id="com-raiz"></div>
         </div>
@@ -1515,6 +1525,7 @@
             <button type="button" data-page="central-ofertas" id="nav-central-ofertas-mobile" hidden>Central de Ofertas</button>
             <button type="button" data-page="condicionais" id="nav-condicionais-mobile">Condicionais</button>
             <button type="button" data-page="servicos" id="nav-servicos-mobile" hidden>Serviços</button>
+            <button type="button" data-page="venda-rapida" id="nav-venda-rapida-mobile" hidden>Venda rápida</button>
             <button type="button" data-page="faturamento" id="nav-faturamento-mobile" hidden>Faturamento</button>
             <button type="button" data-page="financeiro" data-fin="resumo" id="nav-fin-resumo-mobile" hidden>Financeiro</button>
             <button type="button" data-page="financeiro" data-fin="receber" id="nav-fin-receber-mobile" hidden>Contas a receber</button>
@@ -1877,14 +1888,16 @@
   <script src="clientes.js?v=12"></script>
   <script src="contador.js?v=242"></script>
   <script src="exportar-tabela.js?v=6"></script>
-  <script src="classificacao-ncm.js?v=11"></script>
+  <script src="classificacao-ncm.js?v=12"></script>
   <script src="relatorios.js?v=10"></script>
   <script src="dashboard.js?v=272"></script>
   <script src="gondola.js?v=4"></script>
   <script src="central-ofertas.js?v=21"></script>
-  <script src="os.js?v=30"></script>
-  <script src="financeiro.js?v=4"></script>
+  <script src="os.js?v=31"></script>
+  <script src="financeiro.js?v=6"></script>
+  <script src="venda-rapida.js?v=2"></script>
+  <script src="termo.js?v=1"></script>
   <script src="faturamento.js?v=2"></script>
-  <script src="app.js?v=309"></script>
+  <script src="app.js?v=311"></script>
 </body>
 </html>

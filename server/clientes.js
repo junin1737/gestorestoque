@@ -653,6 +653,7 @@ async function creditoCliente(db, idCliente) {
 /** Soma de tudo o que o cliente ainda deve (todos os títulos, sem o limite de 30 da ficha). */
 async function abertoCliente(db, codigo) {
   if (!hasTable('TB_CONTA_RECEBER')) return 0;
+  const origem = (await require('./fin-base').origemTitulos(db)).filtroRec('C');
   const temBaixa = hasTable('TB_CTAREC_BAIXA');
   const pago = temBaixa
     ? `COALESCE((SELECT SUM(COALESCE(B.VLR_RECEB, 0) + COALESCE(B.VLR_DESC, 0) - COALESCE(B.VLR_JURO, 0) - COALESCE(B.VLR_ACRESC, 0))
@@ -667,7 +668,8 @@ async function abertoCliente(db, codigo) {
     WHERE C.ID_CLIENTE = ?
       AND TRIM(COALESCE(C.TIP_CTAREC, '')) <> 'C'
       ${quitada}
-      AND COALESCE(C.VLR_CTAREC, 0) - ${pago} > 0.009`, [codigo]);
+      AND COALESCE(C.VLR_CTAREC, 0) - ${pago} > 0.009
+      ${origem ? `AND ${origem}` : ''}`, [codigo]);
   return reais(r[0]?.TOTAL);
 }
 
@@ -836,6 +838,7 @@ async function resumo(id, { servicos = false } = {}) {
         const quitada = temBaixa
           ? `AND NOT EXISTS (SELECT 1 FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = C.ID_CTAREC AND TRIM(COALESCE(B.TIP_RECBTO, '')) = 'T')`
           : '';
+        const origem = (await require('./fin-base').origemTitulos(db)).filtroRec('C');
         const rows = await query(db, `
           SELECT FIRST 30 C.ID_CTAREC, C.DOCUMENTO, C.HISTORICO, C.DT_VENCTO,
                  COALESCE(C.VLR_CTAREC, 0) - ${pago} AS SALDO
@@ -844,6 +847,7 @@ async function resumo(id, { servicos = false } = {}) {
             AND TRIM(COALESCE(C.TIP_CTAREC, '')) <> 'C'
             ${quitada}
             AND COALESCE(C.VLR_CTAREC, 0) - ${pago} > 0.009
+            ${origem ? `AND ${origem}` : ''}
           ORDER BY C.DT_VENCTO`, [codigo]);
         const hoje = dataCampo(new Date());
         const contas = rows.map((r) => {

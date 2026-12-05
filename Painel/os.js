@@ -2022,7 +2022,9 @@ const Servicos = (() => {
         </div>
         <div class="fv-resto" id="fv-resto"></div>
         ${credito ? `<p class="os-legenda fv-limite" id="fv-limite">Este cliente tem o limite analisado. Limite ${money(credito.limite)} · em aberto ${money(credito.aberto)} · <b>disponível ${money(Math.max(0, credito.disponivel))}</b>. A prazo só cabe até o disponível.</p>` : ''}
-        <p class="os-legenda fv-caixa">A venda entra no caixa ${String(opcoes.caixa_aberto.pdv).padStart(3, '0')} do PDV, que está aberto. O dinheiro vai para o caixa diário no fechamento.</p>
+        ${(opcoes.caixas || []).length > 1
+          ? `<div class="os-campo"><label for="fv-caixa">Caixa do PDV em que a venda entra</label><select class="oc" id="fv-caixa">${opcoes.caixas.map((c) => `<option value="${c.id}">Caixa ${String(c.pdv).padStart(3, '0')}${c.operador ? ` · ${esc(c.operador)}` : ''}</option>`).join('')}</select></div>`
+          : `<p class="os-legenda fv-caixa">A venda entra no caixa ${String(opcoes.caixa_aberto.pdv).padStart(3, '0')} do PDV, que está aberto. O dinheiro vai para o caixa diário no fechamento.</p>`}
         ${(opcoes.funcionarios || []).length ? `<details class="fv-vend" open><summary>Vendedor da comissão de cada item</summary>
           <table class="os-tabela"><tbody>${linhasItens}</tbody></table></details>` : ''}
         <div class="os-erro" id="fv-erro"></div>
@@ -2086,7 +2088,7 @@ const Servicos = (() => {
         $('#fv-ok', dlg).addEventListener('click', () => {
           const vendedores = {};
           $$('[data-vend-item]', dlg).forEach((s) => { vendedores[s.dataset.vendItem] = Number(s.value); });
-          fechar({ pagamentos: pags.map((p) => ({ id_parcela: Number(p.id_parcela), valor: Number(p.valor || 0) })), vendedores });
+          fechar({ pagamentos: pags.map((p) => ({ id_parcela: Number(p.id_parcela), valor: Number(p.valor || 0) })), vendedores, id_pdv_mov: Number($('#fv-caixa', dlg)?.value) || opcoes.caixa_aberto?.id || null });
         });
         desenhar();
       },

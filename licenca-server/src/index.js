@@ -1,6 +1,7 @@
 import ADMIN_HTML from './admin.html';
 import { rotaOfertas, publicarAgenda, garantirAgenda, idAgenda } from './ofertas-nuvem.js';
 import { paginaOfertas, entrarOferta, lojaOferta, agendarOferta, sessaoOferta, usuariosOferta, resumoAcessoOferta, restaurarUsuarioAdmin } from './ofertas-pagina.js';
+import { criarRevendasLgpd } from './revendas-lgpd.js';
 
 const TOLERANCIA_OFFLINE_DIAS = 7;
 const SESSAO_HORAS = 12;
@@ -14,6 +15,12 @@ const APP_RE = /^[A-Za-z][A-Za-z0-9_.-]{1,39}$/;
 const APP_ROTA = '[A-Za-z][A-Za-z0-9_.-]{1,39}';
 
 const enc = new TextEncoder();
+
+/** Revendas (convite, pacote de módulos, financeiro) e termo LGPD. As funções usadas são declarações (hoisting). */
+const rl = criarRevendasLgpd({
+  json, agoraIso, texto, soDigitos, cpfValido, cnpjValido, registrarEvento, instalacaoDaRequisicao,
+  hashPbkdf2, senhaRevendaFraca,
+});
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -959,6 +966,8 @@ async function check(request, env) {
     whatsapp: resumoWhatsapp(cli),
     url_propria: urlPropriaCliente(cli) || null,
     ...instagramDoCliente(cli),
+    // Revenda/pacote/termo: uma falha aqui nunca pode derrubar a licença de todos os clientes.
+    ...(await rl.dadosLicenca(env, cli, cnpj, app).catch((e) => { console.error('dadosLicenca', e?.message || e); return {}; })),
   });
   return json({
     ok: true,
@@ -2895,6 +2904,9 @@ async function rotaAdmin(request, env, url) {
   if (sess.papel === 'entradas') {
     return json({ ok: false, error: 'Este usuário acessa apenas as empresas online.', code: 'SEM_PERMISSAO' }, 403);
   }
+  // Termos LGPD, convite/módulos/financeiro das revendas (revendas-lgpd.js).
+  const rotaRl = await rl.rotaAdmin(request, env, url);
+  if (rotaRl) return rotaRl;
 
   if (url.pathname === '/api/admin/vinculos' && request.method === 'GET') return listarVinculosMt(url, env);
   if (url.pathname === '/api/admin/vinculos' && request.method === 'POST') return ligarEmpresasAdmin(request, env);
@@ -3111,6 +3123,18 @@ export default {
       if (url.pathname === '/api/whatsapp/conectar' && request.method === 'POST') return await conectarWhatsappDaLoja(request, env);
       if (url.pathname === '/api/aceite-ncm' && request.method === 'POST') return await aceiteNcm(request, env);
       if (url.pathname === '/api/revenda/autorizar' && request.method === 'POST') return await autorizarSenhaRevenda(request, env);
+      if (url.pathname === '/api/revenda/convite' && request.method === 'POST') return await rl.definirSenhaConvite(request, env);
+      if (url.pathname === '/revenda/senha' && request.method === 'GET') return await rl.paginaConvite(url, env);
+      if (url.pathname === '/api/termo' && request.method === 'GET') {
+        const appT = url.searchParams.get('aplicacao') ? nomeApp(url.searchParams.get('aplicacao')) : APP_PADRAO;
+        if (!appT) return json({ ok: false, error: 'Nome da aplicação inválido.' }, 400);
+        return await rl.termoDados(request, env, appT);
+      }
+      if (url.pathname === '/api/termo/aceite' && request.method === 'POST') {
+        const appT = url.searchParams.get('aplicacao') ? nomeApp(url.searchParams.get('aplicacao')) : APP_PADRAO;
+        if (!appT) return json({ ok: false, error: 'Nome da aplicação inválido.' }, 400);
+        return await rl.termoAceite(request, env, appT);
+      }
       const paginaOferta = url.pathname.match(/^\/ofertas\/([A-Za-z0-9_-]{20,80})$/);
       if (paginaOferta && request.method === 'GET') return paginaOfertas();
       if (url.pathname === '/api/ofertas/acesso' && request.method === 'POST') {

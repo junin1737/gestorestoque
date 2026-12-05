@@ -83,6 +83,10 @@ const MODULOS = {
     label: 'Financeiro',
     default: { acesso: false },
   },
+  venda_rapida: {
+    label: 'Venda rápida',
+    default: { acesso: false },
+  },
   rank_vendedores: {
     label: 'Rank de Vendedores',
     default: { acesso: false },
@@ -315,7 +319,9 @@ function loadUsersConfig(appCfg) {
   if (!cfg.usuarios.some((u) => u.supervisor)) {
     cfg.usuarios.unshift(defaultUsersConfig().usuarios[0]);
   }
-  if (ensureUsuarioMtEntradas(cfg)) saveUsersConfig(appCfg, cfg);
+  const mudouMt = ensureUsuarioMtEntradas(cfg);
+  const mudouRev = ensureUsuarioRevenda(cfg);
+  if (mudouMt || mudouRev) saveUsersConfig(appCfg, cfg);
   return cfg;
 }
 
@@ -356,6 +362,87 @@ function permissoesMtEntradas(u) {
   if (acessoRecusado(u?.permissoes?.condicionais?.acesso)) out.condicionais = { acesso: false };
   if (acessoRecusado(u?.permissoes?.clientes?.acesso)) out.clientes = { acesso: false };
   return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Revenda: pacote de módulos e usuário da revenda (vêm na licença)     */
+/* ------------------------------------------------------------------ */
+
+/** Módulos que o pacote da revenda pode tirar. Estoque e Usuários ficam sempre. */
+const MODULOS_PACOTE = ['clientes', 'condicionais', 'servicos', 'venda_rapida', 'financeiro', 'rank_vendedores', 'relatorios',
+  'alteracoes', 'importacao', 'compras', 'central_ofertas', 'massa', 'classificacao_ncm', 'dashboard_padrao', 'dashboard_contador',
+  'dashboard_entradas', 'online'];
+
+function pacoteRevenda() {
+  try {
+    const m = require('./licenca').situacao().modulos_revenda;
+    return Array.isArray(m) ? new Set(m) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** O módulo está no pacote da revenda desta loja? Sem pacote definido, todos estão. */
+function moduloNoPacote(modulo) {
+  if (!MODULOS_PACOTE.includes(modulo)) return true;
+  const p = pacoteRevenda();
+  return !p || p.has(modulo);
+}
+
+/** Tira das permissões o que o pacote da revenda não inclui (vale para todos, inclusive o supervisor). */
+function aplicarPacote(permissoes) {
+  const p = pacoteRevenda();
+  if (!p || !permissoes) return permissoes;
+  const out = { ...permissoes };
+  for (const k of MODULOS_PACOTE) {
+    if (!p.has(k)) out[k] = { ...(out[k] || {}), acesso: false };
+  }
+  return out;
+}
+
+/** Usuário "Revenda <nome>": a senha é a que a revenda definiu pelo link, conferida no servidor de licenças. */
+const REVENDA_USUARIO_ID = 900002;
+
+function revendaDaLicenca() {
+  try {
+    return require('./licenca').situacao().revenda || null;
+  } catch {
+    return null;
+  }
+}
+
+function permissoesRevenda() {
+  const p = comDashboards(fullPermissoes(), { permissoes: {} });
+  p.dashboard_padrao = { acesso: true };
+  p.online = { acesso: true };
+  return p;
+}
+
+function ensureUsuarioRevenda(cfg) {
+  const rev = revendaDaLicenca();
+  const i = (cfg.usuarios || []).findIndex((u) => u.revenda || Number(u.id) === REVENDA_USUARIO_ID);
+  if (!rev || rev.ativa === false) {
+    if (i >= 0) { cfg.usuarios.splice(i, 1); return true; }
+    return false;
+  }
+  const nome = (/^revenda\b/i.test(String(rev.nome || '').trim()) ? String(rev.nome).trim() : `Revenda ${rev.nome}`).slice(0, 60);
+  if (i >= 0) {
+    const u = cfg.usuarios[i];
+    let mudou = false;
+    if (u.nome !== nome) { u.nome = nome; mudou = true; }
+    if (!u.revenda) { u.revenda = true; mudou = true; }
+    if (Number(u.id) !== REVENDA_USUARIO_ID) { u.id = REVENDA_USUARIO_ID; mudou = true; }
+    if (u.senhaHash || u.senha) { delete u.senhaHash; delete u.senha; mudou = true; }
+    u.permissoes = permissoesRevenda();
+    u.acessoOnline = true;
+    return mudou;
+  }
+  cfg.usuarios.push({ id: REVENDA_USUARIO_ID, nome, revenda: true, senhaVer: 1, acessoOnline: true, permissoes: permissoesRevenda() });
+  return true;
+}
+
+function isRevenda(u) {
+  return !!(u && (u.revenda || Number(u.id) === REVENDA_USUARIO_ID));
 }
 
 function isMtEntradas(u) {
@@ -425,6 +512,11 @@ module.exports = {
   loadUsersConfig,
   saveUsersConfig,
   isMtEntradas,
+  isRevenda,
+  REVENDA_USUARIO_ID,
+  MODULOS_PACOTE,
+  moduloNoPacote,
+  aplicarPacote,
   lerUsaManage,
   lerIgnorarReceberCartao,
   lerSomenteComEstoque,

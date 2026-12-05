@@ -1,6 +1,7 @@
 'use strict';
 
 const ID_MT_ENTRADAS = 900001;
+const ID_REVENDA = 900002;
 
 function funcionarioAtivo(status, id) {
   if (Number(id) === 0) return true;
@@ -9,7 +10,7 @@ function funcionarioAtivo(status, id) {
 }
 
 function ehEspecial(u) {
-  return !!(u && (u.supervisor || u.mtEntradas || Number(u.id) === ID_MT_ENTRADAS));
+  return !!(u && (u.supervisor || u.mtEntradas || u.revenda || Number(u.id) === ID_MT_ENTRADAS || Number(u.id) === ID_REVENDA));
 }
 
 /**

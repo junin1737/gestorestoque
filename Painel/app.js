@@ -887,9 +887,19 @@ function setServiceStatus(online, detail) {
   el.classList.toggle('is-ok', online && /^Conectado/.test(texto));
 }
 
+/** Pacote de módulos da revenda (vem na licença): o que não está nele some para todos, inclusive o supervisor. */
+const MODULOS_PACOTE = ['clientes', 'condicionais', 'servicos', 'venda_rapida', 'financeiro', 'rank_vendedores', 'relatorios',
+  'alteracoes', 'importacao', 'compras', 'central_ofertas', 'massa', 'classificacao_ncm', 'dashboard_padrao', 'dashboard_contador',
+  'dashboard_entradas', 'online'];
+function noPacote(modulo) {
+  if (!state.pacoteRevenda || !MODULOS_PACOTE.includes(modulo)) return true;
+  return state.pacoteRevenda.has(modulo);
+}
+
 function can(modulo, acao) {
   const u = state.usuario;
   if (!u) return false;
+  if (!noPacote(modulo)) return false;
   if (String(modulo || '').startsWith('dashboard_')) {
     return !!u.permissoes?.[modulo]?.acesso;
   }
@@ -1468,6 +1478,15 @@ function podeServicos() {
 }
 
 /** Financeiro (contas, caixa, bancos e configurações de pagamento/comissão). Contador e MT Entradas não veem. */
+/** Venda rápida: permissão própria; o contador e o acesso MT não vendem. */
+function podeVendaRapida() {
+  if (state.usuario?.contador || state.usuario?.mtEntradas) return false;
+  if (!noPacote('venda_rapida')) return false;
+  if (state.usuario?.supervisor) return true;
+  const v = state.usuario?.permissoes?.venda_rapida?.acesso;
+  return v === true || v === 'true' || v === 1;
+}
+
 function podeFinanceiro() {
   if (state.usuario?.contador || state.usuario?.mtEntradas) return false;
   return can('financeiro', 'acesso');
@@ -1491,6 +1510,11 @@ function mostrarNavFinanceiro() {
   ['nav-rank', 'nav-rank-mobile'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = !rank;
+  });
+  const vr = podeVendaRapida();
+  ['nav-venda-rapida', 'nav-venda-rapida-mobile'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = !vr;
   });
   const com = can('relatorios', 'acesso') && !state.usuario?.contador;
   ['nav-comissoes', 'nav-comissoes-mobile'].forEach((id) => {
@@ -1527,6 +1551,9 @@ function guardarVinculos(licenca) {
   state.classificacaoNcm = licenca?.classificacao_ncm === true;
   state.servicos = licenca?.servicos?.ativo === true;
   state.servicosPerfil = licenca?.servicos || null;
+  state.pacoteRevenda = Array.isArray(licenca?.modulos_revenda) ? new Set(licenca.modulos_revenda) : null;
+  state.revendaLic = licenca?.revenda || null;
+  state.termoLic = licenca?.termo || null;
   const btn = $('#login-modo-contador');
   if (btn) btn.hidden = !state.contadorVinculado && !loginModoContador;
 }
@@ -1556,7 +1583,7 @@ async function enterApp() {
   $('#nav-estoque').hidden = !canEst;
   if ($('#nav-estoque-mobile')) $('#nav-estoque-mobile').hidden = !canEst;
   if ($('#dash-estoque')) $('#dash-estoque').hidden = !canEst;
-  const showImp = !!state.usuario?.supervisor || can('importacao', 'acesso');
+  const showImp = noPacote('importacao') && (!!state.usuario?.supervisor || can('importacao', 'acesso'));
   if ($('#nav-importacao')) $('#nav-importacao').hidden = !showImp;
   if ($('#nav-importacao-mobile')) $('#nav-importacao-mobile').hidden = !showImp;
   if ($('#dash-importacao')) $('#dash-importacao').hidden = !showImp;
@@ -1577,6 +1604,8 @@ async function enterApp() {
   if ($('#dash-central-ofertas')) $('#dash-central-ofertas').hidden = !showCentral;
   mostrarNavServicos();
   mostrarNavFinanceiro();
+  // Termo de uso e LGPD do primeiro acesso (só abre se a versão atual ainda não foi aceita).
+  window.TermoLgpd?.conferir({ termo: state.termoLic });
   const tabSup = $('#cfg-tab-btn-supervisor');
   if (tabSup) tabSup.hidden = !state.usuario?.supervisor;
   const tabImp = $('#cfg-tab-btn-importacao');
@@ -1924,7 +1953,7 @@ function setNavActive(page) {
   $$('#mobile-nav [data-page]').forEach((b) => b.classList.toggle('active', b.dataset.page === pagina && !atual));
   const mais = $('#btn-mais-mobile');
   if (mais) {
-    mais.classList.toggle('active', ['clientes', 'compras', 'condicionais', 'servicos', 'faturamento', 'central-ofertas', 'alteracoes', 'relatorios', 'usuarios', 'preferencias', 'financeiro', 'comissoes', 'rank'].includes(page));
+    mais.classList.toggle('active', ['clientes', 'compras', 'condicionais', 'servicos', 'faturamento', 'central-ofertas', 'alteracoes', 'relatorios', 'usuarios', 'preferencias', 'financeiro', 'comissoes', 'rank', 'venda-rapida'].includes(page));
   }
 }
 
@@ -2065,6 +2094,10 @@ async function showPage(page) {
     showMsg(state.servicos ? 'Sem permissão para Faturamento.' : 'O módulo de Serviços não está liberado para esta loja.');
     page = 'dashboard';
   }
+  if (page === 'venda-rapida' && !podeVendaRapida()) {
+    showMsg('Sem permissão para a venda rápida.');
+    page = 'dashboard';
+  }
   if (page === 'financeiro' && !podeFinanceiro()) {
     showMsg('Sem permissão para o Financeiro.');
     page = 'dashboard';
@@ -2134,6 +2167,7 @@ async function showPage(page) {
   if ($('#page-faturamento')) $('#page-faturamento').hidden = page !== 'faturamento';
   if ($('#page-financeiro')) $('#page-financeiro').hidden = page !== 'financeiro';
   if ($('#page-comissoes')) $('#page-comissoes').hidden = page !== 'comissoes';
+  if ($('#page-venda-rapida')) $('#page-venda-rapida').hidden = page !== 'venda-rapida';
   if ($('#page-rank')) $('#page-rank').hidden = page !== 'rank';
   if ($('#page-central-ofertas')) $('#page-central-ofertas').hidden = page !== 'central-ofertas';
   if ($('#page-alteracoes')) $('#page-alteracoes').hidden = page !== 'alteracoes';
@@ -2214,6 +2248,10 @@ async function showPage(page) {
     window.Faturamento?.onPageEnter();
   } else if (page === 'financeiro') {
     window.Financeiro?.onPageEnter();
+  } else if (page === 'venda-rapida') {
+    $('#page-title').textContent = 'Venda rápida';
+    $('#page-sub').textContent = 'Venda gerencial sem abrir O.S';
+    window.VendaRapida?.onPageEnter();
   } else if (page === 'comissoes') {
     window.Financeiro?.onComissoes();
   } else if (page === 'central-ofertas') {
@@ -3733,7 +3771,7 @@ function contarModulos(u) {
   if (u.supervisor) return -1;
   const p = u.permissoes || {};
   return ['estoque', 'alteracoes', 'relatorios', 'usuarios', 'importacao', 'compras', 'clientes', 'condicionais', 'servicos',
-    'financeiro', 'rank_vendedores', 'central_ofertas', 'massa', 'classificacao_ncm', 'dashboard_padrao', 'dashboard_contador',
+    'venda_rapida', 'financeiro', 'rank_vendedores', 'central_ofertas', 'massa', 'classificacao_ncm', 'dashboard_padrao', 'dashboard_contador',
     'dashboard_entradas', 'online']
     .filter((k) => (k === 'relatorios' || k === 'clientes' || k === 'condicionais' ? p[k]?.acesso !== false : !!p[k]?.acesso)).length;
 }
@@ -3746,6 +3784,7 @@ function iniciaisUsuario(nome) {
 function resumoUsuario(u) {
   if (u.supervisor) return 'Acesso a tudo · senha da MT Automações';
   if (u.mtEntradas) return '<span class="usr-tag roxo">MT Entradas</span> notas de entrada';
+  if (u.revenda) return '<span class="usr-tag roxo">Revenda</span> acesso a tudo · senha da revenda';
   const n = contarModulos(u);
   const semSenha = u.temSenha === false ? '<span class="usr-tag aviso">sem senha</span> ' : '';
   return `${semSenha}${n ? `${n} ${n === 1 ? 'módulo liberado' : 'módulos liberados'}` : 'nada liberado'}`;
@@ -3753,7 +3792,7 @@ function resumoUsuario(u) {
 
 function htmlFormUsuario(u) {
   const p = u.permissoes || {};
-  const travado = !!(u.supervisor || u.mtEntradas);
+  const travado = !!(u.supervisor || u.mtEntradas || u.revenda);
   const sw = (chave, titulo, desc, ligado, opts = {}) => {
     const dis = opts.dis ?? travado;
     return `<label class="usr-linha${dis ? ' travada' : ''}"><span class="usr-txt"><b>${titulo}</b>${desc ? `<small>${desc}</small>` : ''}</span>
@@ -3767,15 +3806,16 @@ function htmlFormUsuario(u) {
   const grupo = (titulo, corpo, extra = '') => `<section class="usr-grupo"><header><h3>${titulo}</h3>${extra}</header>${corpo}</section>`;
   const estoqueOn = !!p.estoque?.acesso;
   const senhaPh = u.mtEntradas ? 'Conferida pela MT Automações' : sup ? 'Definida pela MT Automações' : (u.temSenha ? 'Deixe em branco para manter' : 'Definir senha');
-  const sub = sup ? 'Supervisor · acesso a tudo' : u.mtEntradas ? 'Usuário de notas de entrada' : `Funcionário ${escapeHtml(String(u.id))} no Clipp`;
-  const selo = sup || u.mtEntradas ? '' : (u.temSenha ? '<span class="usr-tag ok">senha definida</span>' : '<span class="usr-tag aviso">sem senha</span>');
+  const sub = sup ? 'Supervisor · acesso a tudo' : u.mtEntradas ? 'Usuário de notas de entrada' : u.revenda ? 'Revenda · acesso a tudo' : `Funcionário ${escapeHtml(String(u.id))} no Clipp`;
+  const selo = sup || u.mtEntradas || u.revenda ? '' : (u.temSenha ? '<span class="usr-tag ok">senha definida</span>' : '<span class="usr-tag aviso">sem senha</span>');
   return `
     <div class="usr-cab">
       <span class="usr-av grande">${escapeHtml(iniciaisUsuario(u.nome))}</span>
       <div class="usr-cab-nome"><h2>${escapeHtml(u.nome || '')}</h2><p>${sub} ${selo}</p></div>
       <label class="usr-senha">Nova senha<input type="text" class="senha-mascarada" data-field="senha" autocomplete="off" data-1p-ignore="true" data-lpignore="true" placeholder="${senhaPh}" ${travado ? 'disabled' : ''} /></label>
     </div>
-    ${travado ? `<p class="usr-aviso">${sup ? 'O supervisor tem acesso a tudo. Só o Rank de Vendedores, os dashboards do contador e de entradas, Clientes e Condicionais podem ser trocados.' : 'O usuário MT Entradas é fixo: entra só nas notas de entrada.'}</p>` : ''}
+    ${u.revenda ? '<p class="usr-aviso">Usuário da revenda: entra com a senha que a revenda definiu pelo link da MT Automações e tem acesso a tudo, menos trocar a senha do supervisor. Os módulos seguem o pacote da revenda.</p>' : ''}
+    ${travado && !u.revenda ? `<p class="usr-aviso">${sup ? 'O supervisor tem acesso a tudo. Só o Rank de Vendedores, os dashboards do contador e de entradas, Clientes e Condicionais podem ser trocados.' : 'O usuário MT Entradas é fixo: entra só nas notas de entrada.'}</p>` : ''}
     ${grupo('Estoque', `
       ${nivel('estoque.ficha', 'Ficha do produto', 'Descrição, grupo, NCM, códigos', NIV, p.estoque?.ficha || 'nenhum')}
       ${nivel('estoque.precos', 'Preços', '“Total” também muda custo e margem', [...NIV, ['total', 'Total']], p.estoque?.precos || 'nenhum')}
@@ -3786,6 +3826,7 @@ function htmlFormUsuario(u) {
         ${sw('clientes.acesso', 'Clientes', 'Consulta e cadastro', p.clientes?.acesso !== false, { dis: false })}
         ${sw('condicionais.acesso', 'Condicionais', '', p.condicionais?.acesso !== false, { dis: false })}
         ${sw('servicos.acesso', 'Serviços (O.S)', 'Quadro e ordens de serviço', sup || !!p.servicos?.acesso)}
+        ${sw('venda_rapida.acesso', 'Venda rápida', 'Vender sem abrir O.S, com caixa e forma de pagamento', sup || !!p.venda_rapida?.acesso)}
         ${sw('central_ofertas.acesso', 'Central de ofertas', '', sup || !!p.central_ofertas?.acesso)}
         ${sw('central_ofertas.preco', 'Alterar preço nas ofertas', '', sup || !!p.central_ofertas?.preco)}`)}
       ${grupo('Financeiro', `
@@ -3870,7 +3911,7 @@ function renderUsuarios() {
   const idAberto = usuarioEditando != null ? state.usuarios[usuarioEditando]?.id : null;
   box.innerHTML = state.usuarios.map((u, idx) => `
     <button type="button" class="user-row usr-item" data-idx="${idx}">
-      <span class="usr-av${u.supervisor ? ' sup' : u.mtEntradas ? ' mt' : ''}">${escapeHtml(iniciaisUsuario(u.nome))}</span>
+      <span class="usr-av${u.supervisor ? ' sup' : u.mtEntradas || u.revenda ? ' mt' : ''}">${escapeHtml(iniciaisUsuario(u.nome))}</span>
       <span class="usr-item-txt"><strong>${escapeHtml(u.nome || '')}</strong><small>${resumoUsuario(u)}</small></span>
     </button>`).join('') || '<p class="hint">Nenhum usuário.</p>';
   box.querySelectorAll('.user-row').forEach((btn) => {
@@ -3964,6 +4005,9 @@ $('#btn-salvar-usuarios').addEventListener('click', async () => {
         },
         financeiro: {
           acesso: permVal(card, 'financeiro.acesso') === 'true',
+        },
+        venda_rapida: {
+          acesso: permVal(card, 'venda_rapida.acesso') === 'true',
         },
         rank_vendedores: {
           acesso: permVal(card, 'rank_vendedores.acesso') === 'true',

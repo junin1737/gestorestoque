@@ -1,0 +1,47 @@
+/* Venda rápida */
+.vr { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.vr-card { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; display: grid; gap: 10px; }
+.vr-card h2 { margin: 0; font-size: 1.15rem; }
+.vr-sub, .vr-legenda { margin: 0; color: var(--muted); font-size: .82rem; }
+.vr-busca { width: 100%; margin: 0; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); font: inherit; }
+.vr-quem { max-width: 760px; }
+.vr-funcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.vr-funcs button { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.vr-funcs button:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.vr-av { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: .78rem; color: #fff; background: color-mix(in srgb, var(--accent) 85%, #000); }
+.vr-principal { display: grid; gap: 14px; align-content: start; min-width: 0; }
+.vr-busca-topo { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.vr-busca-campo { position: relative; flex: 1 1 280px; }
+.vr-resultados { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); max-height: 340px; overflow: auto; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px rgba(15, 30, 55, .18); padding: 4px; }
+.vr-resultados button { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 8px 10px; border-radius: 8px; font: inherit; cursor: pointer; }
+.vr-resultados button:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.vr-resultados button span { color: var(--muted); font-size: .78rem; }
+.vr-resultados p { padding: 8px 10px; }
+.vr-tabela input.vr-in { width: 90px; margin: 0; text-align: right; }
+.vr-tabela select.vr-in { width: 150px; margin: 0; }
+.vr-lateral { display: grid; gap: 14px; align-content: start; }
+.vr-lin { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin: 0; color: var(--text); font-size: .9rem; }
+.vr-lin.neg b { color: var(--danger); }
+.vr-rot { color: var(--muted); font-size: .8rem; min-width: 64px; }
+.vr-lin b { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vr-totais .vr-lin b { text-align: right; }
+.vr-desc-geral { width: 120px; margin: 0; text-align: right; }
+.vr-total { display: flex; justify-content: space-between; align-items: baseline; padding-top: 10px; border-top: 1px solid var(--border); }
+.vr-total b { font-size: 1.6rem; letter-spacing: -.01em; }
+.vr-receber { width: 100%; padding: .8rem; font-size: 1.05rem; }
+.vr-cancelar { justify-self: center; }
+.vr-caixa select { width: 100%; }
+.vr-aviso { margin: 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); font-size: .85rem; font-weight: 600; }
+.vr-limite { padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, #f59e0b 12%, transparent); }
+.vr-pags { display: grid; gap: 8px; }
+.vr-pag { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: 8px; align-items: center; }
+.vr-pag small { grid-column: 1 / -1; }
+.vr-pag select, .vr-pag input { margin: 0; }
+.vr-resto { padding: 8px 10px; border-radius: 10px; font-weight: 600; font-size: .88rem; }
+.vr-resto.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+.vr-resto.falta { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+@media (min-width: 1000px) {
+  .vr:not(.vr-quem) { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+  .vr-lateral { position: sticky; top: 8px; }
+}
+.vr-tabela td:first-child { min-width: 220px; }

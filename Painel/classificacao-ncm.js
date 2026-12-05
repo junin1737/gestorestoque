@@ -200,6 +200,10 @@
   }
 
   async function prepararAlteracao(body) {
+    // Alteração em massa: recomenda o backup da base antes (não dá para desfazer pelo Gestor).
+    const confirmar = typeof window.showConfirm === 'function' ? window.showConfirm : (t) => Promise.resolve(window.confirm(t));
+    const segue = await confirmar('Antes de aplicar, faça um backup da base do Clipp. A classificação em massa muda vários produtos de uma vez e não tem como desfazer pelo Gestor. Já fez o backup?', { okLabel: 'Já fiz o backup, continuar', cancelLabel: 'Cancelar' });
+    if (!segue) return null;
     const ui = window.ExportarTabela?.iniciarPrevia({
       titulo: 'Prévia da atualização de NCM',
       carregando: 'Lendo o que vai mudar. A prévia abre aqui, sem janela extra.',

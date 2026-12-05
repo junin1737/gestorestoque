@@ -525,7 +525,7 @@ async function relatorio(filtros = {}) {
         porVendedor.set(id, {
           id, nome: funcs.get(id)?.nome || (id === 0 ? 'Supervisor' : `Vendedor ${id}`),
           vendas: new Map(), total_produtos: 0, total_servicos: 0, comissao_produtos: 0, comissao_servicos: 0,
-          devolvido: 0, cancelado: 0,
+          devolvido: 0, cancelado: 0, por_meio: new Map(),
         });
       }
       const v = porVendedor.get(id);
@@ -548,6 +548,16 @@ async function relatorio(filtros = {}) {
         else p = num(it.pct_clipp) > 0 ? it.pct_clipp : percentualDe('clipp', null, clipp, id, it.tipo, m.meio);
         percentuais.push(p);
         comissaoCheia += (it.base * m.fracao * p) / 100;
+        // Analítico: cada forma de pagamento com a sua parte do item, o percentual e a comissão.
+        if (!it.cancelada) {
+          const chave = `${m.meio}|${it.tipo}|${p}`;
+          const pm = porVendedor.get(id).por_meio;
+          if (!pm.has(chave)) pm.set(chave, { meio: m.meio, tipo: it.tipo, percentual: p, base: 0, comissao: 0, vendas: new Set() });
+          const x = pm.get(chave);
+          x.base += it.base * m.fracao;
+          x.comissao += (it.base * m.fracao * p) / 100;
+          x.vendas.add(it.id_venda);
+        }
       }
       const comissao = it.cancelada ? 0 : r2(comissaoCheia);
       venda.valor = r2(venda.valor + it.valor);
@@ -574,7 +584,11 @@ async function relatorio(filtros = {}) {
       const vendas = [...v.vendas.values()].sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : a.id - b.id));
       const recebida = r2(vendas.filter((s) => s.situacao === 'recebida').reduce((t, s) => t + s.comissao, 0));
       const total = r2(v.comissao_produtos + v.comissao_servicos);
-      return { ...v, vendas, comissao_total: total, comissao_recebida: recebida, comissao_aguardando: r2(total - recebida) };
+      const ordemMeio = { vista: 1, pix: 2, prazo: 3, cartao: 4 };
+      const porMeio = [...v.por_meio.values()]
+        .map((x) => ({ meio: x.meio, tipo: x.tipo, percentual: x.percentual, base: r2(x.base), comissao: r2(x.comissao), vendas: x.vendas.size }))
+        .sort((a, b) => (a.tipo === b.tipo ? 0 : a.tipo === 'P' ? -1 : 1) || (ordemMeio[a.meio] || 9) - (ordemMeio[b.meio] || 9) || a.percentual - b.percentual);
+      return { ...v, vendas, por_meio: porMeio, comissao_total: total, comissao_recebida: recebida, comissao_aguardando: r2(total - recebida) };
     }).sort((a, b) => b.comissao_total - a.comissao_total || a.nome.localeCompare(b.nome));
     const totais = vendedores.reduce((t, v) => ({
       produtos: r2(t.produtos + v.total_produtos),

@@ -45,6 +45,14 @@ function podeGravar(req, res, next) {
   return next();
 }
 
+// Venda rápida: venda gerencial sem O.S (permissão própria "Venda rápida").
+const vendaRapida = require('./venda-rapida');
+router.get('/venda-rapida/opcoes', exigir('venda_rapida'), rota((req) => vendaRapida.opcoes(req.query.cliente)));
+router.get('/venda-rapida/itens', exigir('venda_rapida'), rota((req) => require('./os').buscarItens(req.query.q, req.query.aba)));
+router.get('/venda-rapida/clientes', exigir('venda_rapida'), rota((req) => require('./os').buscarClientes(req.query.q)));
+router.post('/venda-rapida', exigir('venda_rapida'), podeGravar, rota((req) => vendaRapida.finalizar(req.body, usuario(req))));
+router.get('/venda-rapida/:id/comprovante', exigir('venda_rapida'), rota((req) => vendaRapida.comprovante(req.params.id)));
+
 router.use('/financeiro', exigir('financeiro'));
 router.get('/financeiro/apoio', rota(() => fin.apoio()));
 router.get('/financeiro/resumo', rota(() => fin.resumo()));
@@ -64,6 +72,8 @@ router.post('/financeiro/caixa', podeGravar, rota((req) => fin.lancamentoCaixa(r
 router.post('/financeiro/caixa/:id/estorno', podeGravar, rota((req) => fin.estornarLancamento(req.params.id, usuario(req))));
 router.get('/financeiro/bancos', rota(() => fin.bancos()));
 router.get('/financeiro/bancos/:id/extrato', rota((req) => fin.extratoBanco(req.params.id, req.query)));
+router.post('/financeiro/bancos/:id/ofx', rota((req) => fin.conciliacaoPrevia(req.params.id, req.body)));
+router.post('/financeiro/bancos/:id/conciliar', podeGravar, rota((req) => fin.conciliar(req.params.id, req.body, usuario(req))));
 router.post('/financeiro/bancos/:id/lancamento', podeGravar, rota((req) => fin.lancamentoBanco(req.params.id, req.body, usuario(req))));
 router.post('/financeiro/transferencia', podeGravar, rota((req) => fin.transferir(req.body, usuario(req))));
 

@@ -62,13 +62,16 @@ function exigirTabelas(...nomes) {
 /* Apoio: contas, plano, portadores                                    */
 /* ------------------------------------------------------------------ */
 
-async function lerContasBanco(db) {
+/** Contas bancárias. Por padrão só as ativas: inativa não aparece na tela nem nas opções de pagar, receber e transferir. */
+async function lerContasBanco(db, { inativas = false } = {}) {
   if (!hasTable('TB_BANCO_CTA')) return [];
   const rows = await query(db, `
-    SELECT ID_CONTA, TRIM(DESCRICAO) AS DESCRICAO, ID_CTAPLA, SD_REAL, SD_TALAO, TRIM(STATUS) AS STATUS,
+    SELECT ID_CONTA, TRIM(DESCRICAO) AS DESCRICAO, ID_CTAPLA, SD_REAL, SD_TALAO, SD_BANCO, DT_ULTCONC, TRIM(STATUS) AS STATUS,
            TRIM(AGENCIA) AS AGENCIA, TRIM(CONTA) AS CONTA
-    FROM TB_BANCO_CTA ORDER BY DESCRICAO`);
+    FROM TB_BANCO_CTA ${inativas ? '' : "WHERE COALESCE(TRIM(STATUS), 'A') <> 'I'"} ORDER BY DESCRICAO`);
   return rows.map((r) => ({
+    ultima_conciliacao: fb.dataSql(r.DT_ULTCONC),
+    saldo_banco: r2(r.SD_BANCO),
     id: num(r.ID_CONTA),
     descricao: String(r.DESCRICAO || ''),
     ctapla: num(r.ID_CTAPLA),
@@ -137,8 +140,6 @@ async function buscarPessoas(tipo, q) {
 /* Contas a receber                                                    */
 /* ------------------------------------------------------------------ */
 
-const SQL_BAIXADO_REC = `(SELECT COALESCE(SUM(COALESCE(B.VLR_RECEB, 0) - COALESCE(B.VLR_JURO, 0) - COALESCE(B.VLR_ACRESC, 0)
-    + COALESCE(B.VLR_DESC, 0) + COALESCE(B.VLR_RENEG, 0)), 0) FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = R.ID_CTAREC)`;
 
 function mapReceber(r, hoje) {
   const valor = r2(r.VLR_CTAREC);
@@ -168,13 +169,15 @@ function mapReceber(r, hoje) {
 
 async function listarReceber(filtros = {}) {
   return withDb(async (db) => {
+    const o = await fb.origemTitulos(db);
     exigirTabelas('TB_CONTA_RECEBER', 'TB_CTAREC_BAIXA');
     const hoje = isoHoje();
     const situacao = String(filtros.situacao || 'abertos');
     const campo = filtros.campo === 'emissao' ? 'R.DT_EMISSAO' : 'R.DT_VENCTO';
     const { de, ate } = periodo(filtros, situacao === 'abertos' ? 3650 : 30, situacao === 'abertos' ? 3650 : 30);
-    const where = [`${campo} BETWEEN ? AND ?`];
+    const where = [`${campo} >= ? AND ${campo} <= ?`];
     const params = [de, ate];
+    if (o.filtroRec()) where.push(o.filtroRec());
     const q = txt(filtros.q, 60).toUpperCase();
     if (q) {
       where.push('(UPPER(R.DOCUMENTO) CONTAINING ? OR UPPER(COALESCE(R.HISTORICO, \'\')) CONTAINING ? OR UPPER(COALESCE(C.NOME, \'\')) CONTAINING ?)');
@@ -184,16 +187,16 @@ async function listarReceber(filtros = {}) {
       where.push('R.ID_CLIENTE = ?');
       params.push(num(filtros.id_cliente));
     }
-    if (situacao === 'abertos' || situacao === 'vencidos') where.push(`R.VLR_CTAREC - ${SQL_BAIXADO_REC} > 0.004`);
+    if (situacao === 'abertos' || situacao === 'vencidos') where.push(`R.VLR_CTAREC - ${o.bxRec()} > 0.004`);
     if (situacao === 'vencidos') {
       where.push('R.DT_VENCTO < ?');
       params.push(hoje);
     }
-    if (situacao === 'pagos') where.push(`R.VLR_CTAREC - ${SQL_BAIXADO_REC} <= 0.004`);
+    if (situacao === 'pagos') where.push(`R.VLR_CTAREC - ${o.bxRec()} <= 0.004`);
     const rows = await query(db, `
       SELECT FIRST 1500 R.ID_CTAREC, R.DOCUMENTO, R.HISTORICO, R.DT_EMISSAO, R.DT_VENCTO, R.VLR_CTAREC, R.ID_CLIENTE,
              TRIM(C.NOME) AS CLIENTE, TRIM(P.DESCRICAO) AS PORTADOR,
-             ${SQL_BAIXADO_REC} AS BAIXADO,
+             ${o.bxRec()} AS BAIXADO,
              (SELECT COALESCE(SUM(B.VLR_RECEB), 0) FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = R.ID_CTAREC) AS RECEBIDO,
              (SELECT MAX(B.DT_BAIXA) FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = R.ID_CTAREC) AS ULT_BAIXA,
              V.ID_NFVENDA, V.NF_MODELO AS MODELO, V.NF_NUMERO
@@ -224,10 +227,11 @@ async function listarReceber(filtros = {}) {
 
 async function detalheReceber(id) {
   return withDb(async (db) => {
+    const o = await fb.origemTitulos(db);
     const hoje = isoHoje();
     const rows = await query(db, `
       SELECT R.ID_CTAREC, R.DOCUMENTO, R.HISTORICO, R.DT_EMISSAO, R.DT_VENCTO, R.VLR_CTAREC, R.ID_CLIENTE,
-             TRIM(C.NOME) AS CLIENTE, TRIM(P.DESCRICAO) AS PORTADOR, ${SQL_BAIXADO_REC} AS BAIXADO,
+             TRIM(C.NOME) AS CLIENTE, TRIM(P.DESCRICAO) AS PORTADOR, ${o.bxRec()} AS BAIXADO,
              (SELECT COALESCE(SUM(B.VLR_RECEB), 0) FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = R.ID_CTAREC) AS RECEBIDO,
              (SELECT MAX(B.DT_BAIXA) FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = R.ID_CTAREC) AS ULT_BAIXA,
              (SELECT FIRST 1 NC.ID_NFVENDA FROM TB_NFV_CTAREC NC WHERE NC.ID_CTAREC = R.ID_CTAREC) AS ID_NFVENDA
@@ -313,12 +317,13 @@ async function receber(id, body, usuario) {
   const data = dataInformada(body?.data, isoHoje());
   if (desconto < 0 || juros < 0) throw new Error('Desconto e juros não podem ser negativos.');
   return withDb(async (db) => {
+    const o = await fb.origemTitulos(db);
     exigirTabelas('TB_CTAREC_BAIXA', 'TB_CTAREC_BAIXA_MOVTO');
     const plano = await fb.contasPlano(db);
     const destino = await fb.resolverDestino(db, body?.destino);
     const out = await withTransaction(db, async (tx) => {
       const rows = await query(tx, `
-        SELECT R.ID_CTAREC, R.DOCUMENTO, R.HISTORICO, R.VLR_CTAREC, R.ID_CLIENTE, TRIM(C.NOME) AS CLIENTE, ${SQL_BAIXADO_REC} AS BAIXADO
+        SELECT R.ID_CTAREC, R.DOCUMENTO, R.HISTORICO, R.VLR_CTAREC, R.ID_CLIENTE, TRIM(C.NOME) AS CLIENTE, ${o.bxRec()} AS BAIXADO
         FROM TB_CONTA_RECEBER R LEFT JOIN TB_CLIENTE C ON C.ID_CLIENTE = R.ID_CLIENTE
         WHERE R.ID_CTAREC = ?`, [idCtarec]);
       if (!rows.length) throw new Error('Conta a receber não encontrada.');
@@ -407,8 +412,6 @@ async function estornarRecebimento(idBaixa, usuario) {
 /* Contas a pagar                                                      */
 /* ------------------------------------------------------------------ */
 
-const SQL_BAIXADO_PAG = `(SELECT COALESCE(SUM(COALESCE(B.VLR_PAGO, 0) - COALESCE(B.VLR_ACRESC, 0) + COALESCE(B.VLR_DESC, 0)), 0)
-    FROM TB_CTAPAG_BAIXA B WHERE B.ID_CTAPAG = P.ID_CTAPAG)`;
 
 function mapPagar(r, hoje) {
   const valor = r2(r.VLR_CTAPAG);
@@ -436,28 +439,30 @@ function mapPagar(r, hoje) {
 
 async function listarPagar(filtros = {}) {
   return withDb(async (db) => {
+    const o = await fb.origemTitulos(db);
     exigirTabelas('TB_CONTA_PAGAR', 'TB_CTAPAG_BAIXA');
     const hoje = isoHoje();
     const situacao = String(filtros.situacao || 'abertos');
     const campo = filtros.campo === 'emissao' ? 'P.DT_EMISSAO' : 'P.DT_VENCTO';
     const { de, ate } = periodo(filtros, situacao === 'abertos' ? 3650 : 30, situacao === 'abertos' ? 3650 : 30);
-    const where = [`${campo} BETWEEN ? AND ?`];
+    const where = [`${campo} >= ? AND ${campo} <= ?`];
     const params = [de, ate];
+    if (o.filtroPag()) where.push(o.filtroPag());
     const q = txt(filtros.q, 60).toUpperCase();
     if (q) {
       where.push('(UPPER(P.DOCUMENTO) CONTAINING ? OR UPPER(COALESCE(P.HISTORICO, \'\')) CONTAINING ? OR UPPER(COALESCE(F.NOME, \'\')) CONTAINING ?)');
       params.push(q, q, q);
     }
-    if (situacao === 'abertos' || situacao === 'vencidos') where.push(`P.VLR_CTAPAG - ${SQL_BAIXADO_PAG} > 0.004`);
+    if (situacao === 'abertos' || situacao === 'vencidos') where.push(`P.VLR_CTAPAG - ${o.bxPag()} > 0.004`);
     if (situacao === 'vencidos') {
       where.push('P.DT_VENCTO < ?');
       params.push(hoje);
     }
-    if (situacao === 'pagos') where.push(`P.VLR_CTAPAG - ${SQL_BAIXADO_PAG} <= 0.004`);
+    if (situacao === 'pagos') where.push(`P.VLR_CTAPAG - ${o.bxPag()} <= 0.004`);
     const rows = await query(db, `
       SELECT FIRST 1500 P.ID_CTAPAG, P.DOCUMENTO, P.HISTORICO, P.DT_EMISSAO, P.DT_VENCTO, P.VLR_CTAPAG, P.ID_FORNEC,
              TRIM(F.NOME) AS FORNECEDOR, TRIM(PL.DESCRICAO) AS DESPESA,
-             ${SQL_BAIXADO_PAG} AS BAIXADO,
+             ${o.bxPag()} AS BAIXADO,
              (SELECT COALESCE(SUM(B.VLR_PAGO), 0) FROM TB_CTAPAG_BAIXA B WHERE B.ID_CTAPAG = P.ID_CTAPAG) AS PAGO,
              (SELECT MAX(B.DT_BAIXA) FROM TB_CTAPAG_BAIXA B WHERE B.ID_CTAPAG = P.ID_CTAPAG) AS ULT_BAIXA
       FROM TB_CONTA_PAGAR P
@@ -478,10 +483,11 @@ async function listarPagar(filtros = {}) {
 
 async function detalhePagar(id) {
   return withDb(async (db) => {
+    const o = await fb.origemTitulos(db);
     const hoje = isoHoje();
     const rows = await query(db, `
       SELECT P.ID_CTAPAG, P.DOCUMENTO, P.HISTORICO, P.DT_EMISSAO, P.DT_VENCTO, P.VLR_CTAPAG, P.ID_FORNEC,
-             TRIM(F.NOME) AS FORNECEDOR, TRIM(PL.DESCRICAO) AS DESPESA, ${SQL_BAIXADO_PAG} AS BAIXADO,
+             TRIM(F.NOME) AS FORNECEDOR, TRIM(PL.DESCRICAO) AS DESPESA, ${o.bxPag()} AS BAIXADO,
              (SELECT COALESCE(SUM(B.VLR_PAGO), 0) FROM TB_CTAPAG_BAIXA B WHERE B.ID_CTAPAG = P.ID_CTAPAG) AS PAGO,
              (SELECT MAX(B.DT_BAIXA) FROM TB_CTAPAG_BAIXA B WHERE B.ID_CTAPAG = P.ID_CTAPAG) AS ULT_BAIXA
       FROM TB_CONTA_PAGAR P
@@ -568,12 +574,13 @@ async function pagar(id, body, usuario) {
   const data = dataInformada(body?.data, isoHoje());
   if (desconto < 0 || juros < 0) throw new Error('Desconto e juros não podem ser negativos.');
   return withDb(async (db) => {
+    const o = await fb.origemTitulos(db);
     exigirTabelas('TB_CTAPAG_BAIXA', 'TB_CTAPAG_BAIXA_MOVTO');
     const plano = await fb.contasPlano(db);
     const origem = await fb.resolverDestino(db, body?.origem);
     return withTransaction(db, async (tx) => {
       const rows = await query(tx, `
-        SELECT P.ID_CTAPAG, P.DOCUMENTO, P.HISTORICO, P.VLR_CTAPAG, P.ID_FORNEC, TRIM(F.NOME) AS FORNECEDOR, ${SQL_BAIXADO_PAG} AS BAIXADO
+        SELECT P.ID_CTAPAG, P.DOCUMENTO, P.HISTORICO, P.VLR_CTAPAG, P.ID_FORNEC, TRIM(F.NOME) AS FORNECEDOR, ${o.bxPag()} AS BAIXADO
         FROM TB_CONTA_PAGAR P LEFT JOIN TB_FORNECEDOR F ON F.ID_FORNEC = P.ID_FORNEC
         WHERE P.ID_CTAPAG = ?`, [idCtapag]);
       if (!rows.length) throw new Error('Conta a pagar não encontrada.');
@@ -820,6 +827,73 @@ async function extratoBanco(idConta, filtros = {}) {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* Conciliação bancária pelo OFX                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Lê o OFX e mostra lado a lado com o movimento da conta no sistema, já com os pares sugeridos
+ * (mesmo valor, data até 5 dias). Nada é gravado aqui.
+ */
+async function conciliacaoPrevia(idConta, body) {
+  const ofx = require('./ofx');
+  const extrato = ofx.lerOfx(body?.texto);
+  if (!extrato.lancamentos.length) throw new Error('O extrato não tem lançamentos.');
+  return withDb(async (db) => {
+    exigirTabelas('TB_BANCO_CTA_MOVTO');
+    const conta = await fb.contaBanco(db, idConta);
+    const de = somarDias(extrato.de, -5);
+    const ate = somarDias(extrato.ate, 5);
+    const rows = await query(db, `
+      SELECT M.ID_MOVBCO, M.DT_MOVTO, TRIM(M.HISTORICO) AS HISTORICO, M.VALOR, TRIM(M.TIPO_LACTO) AS TIPO, M.DT_CONCILIA,
+             TRIM(P.DESCRICAO) AS CONTRA
+      FROM TB_BANCO_CTA_MOVTO M LEFT JOIN TB_PLANO_CONTAS P ON P.ID_CTAPLA = M.ID_CTA_DEST
+      WHERE M.ID_CONTA = ? AND M.DT_MOVTO >= ? AND M.DT_MOVTO <= ?
+      ORDER BY M.DT_MOVTO, M.ID_MOVBCO`, [conta.id, de, ate]);
+    const sistema = rows.map((r) => ({
+      id: num(r.ID_MOVBCO), data: dataIso(r.DT_MOVTO), historico: String(r.HISTORICO || ''), valor: r2(r.VALOR),
+      contra: String(r.CONTRA || ''), conciliado: !!r.DT_CONCILIA, conciliado_em: fb.dataSql(r.DT_CONCILIA),
+    }));
+    const pares = ofx.sugerirPares(extrato.lancamentos, sistema);
+    const somaExtrato = r2(extrato.lancamentos.reduce((t, l) => t + l.valor, 0));
+    const somaSistema = r2(sistema.filter((m) => m.data >= extrato.de && m.data <= extrato.ate).reduce((t, m) => t + m.valor, 0));
+    return { conta, extrato, sistema, pares, soma_extrato: somaExtrato, soma_sistema: somaSistema };
+  });
+}
+
+/**
+ * Grava a conciliação: marca DT_CONCILIA nos movimentos conferidos (com a data em que o banco lançou),
+ * acerta a conta (DT_ULTCONC = fim do extrato, SD_BANCO = saldo do extrato). Daí para trás nada mais entra.
+ * As triggers do Clipp não mexem no saldo por causa do DT_CONCILIA (estudo de ATUAL_TB_BANCO_CTA_MOVTO).
+ */
+async function conciliar(idConta, body, usuario) {
+  const pares = (Array.isArray(body?.pares) ? body.pares : [])
+    .map((p) => ({ id: num(p.id_movbco), data: dataInformada(p.data, null) }))
+    .filter((p) => p.id && p.data);
+  const ate = dataInformada(body?.ate, null);
+  if (!ate) throw new Error('Informe até que dia o extrato foi conferido.');
+  if (!pares.length) throw new Error('Nenhum par conferido para conciliar.');
+  return withDb(async (db) => {
+    const conta = await fb.contaBanco(db, idConta);
+    if (!conta.ativa) throw new Error(`A conta ${conta.descricao} está inativa.`);
+    return withTransaction(db, async (tx) => {
+      const ids = pares.map((p) => p.id);
+      const rows = await query(tx, `SELECT ID_MOVBCO, ID_CONTA, DT_CONCILIA FROM TB_BANCO_CTA_MOVTO WHERE ID_MOVBCO IN (${ids.map(() => '?').join(',')})`, ids);
+      if (rows.length !== ids.length || rows.some((r) => num(r.ID_CONTA) !== conta.id)) throw new Error('Há movimento que não é desta conta.');
+      if (rows.some((r) => r.DT_CONCILIA)) throw new Error('Há movimento que já estava conciliado. Leia o extrato de novo.');
+      for (const p of pares) {
+        await query(tx, 'UPDATE TB_BANCO_CTA_MOVTO SET DT_CONCILIA = ? WHERE ID_MOVBCO = ?', [p.data, p.id]);
+      }
+      const novaData = conta.ultima_conciliacao && conta.ultima_conciliacao > ate ? conta.ultima_conciliacao : ate;
+      const saldo = body?.saldo_banco != null && body.saldo_banco !== '' ? r2(body.saldo_banco) : null;
+      await query(tx, `UPDATE TB_BANCO_CTA SET DT_ULTCONC = ?${saldo != null ? ', SD_BANCO = ?' : ''} WHERE ID_CONTA = ?`,
+        saldo != null ? [novaData, saldo, conta.id] : [novaData, conta.id]);
+      await fb.auditar(tx, usuario?.id, `Conciliação bancária ${conta.descricao}: ${pares.length} movimento(s) até ${ate}${saldo != null ? ` · saldo do banco ${brl(saldo)}` : ''}`);
+      return { conciliados: pares.length, ate: novaData, saldo_banco: saldo };
+    });
+  });
+}
+
 /**
  * Transferência entre caixa e bancos.
  * Banco → banco: dois movimentos T (sai de um, entra no outro) e o par D destino / C origem.
@@ -891,25 +965,26 @@ async function lancamentoBanco(idConta, body, usuario) {
 
 async function resumo() {
   return withDb(async (db) => {
+    const o = await fb.origemTitulos(db);
     const hoje = isoHoje();
     const plano = await fb.contasPlano(db);
     const out = { hoje, receber: {}, pagar: {}, caixa: 0, bancos: [] };
     if (hasTable('TB_CONTA_RECEBER')) {
       const r = await query(db, `
-        SELECT COALESCE(SUM(R.VLR_CTAREC - ${SQL_BAIXADO_REC}), 0) AS ABERTO,
-               COALESCE(SUM(IIF(R.DT_VENCTO < ?, R.VLR_CTAREC - ${SQL_BAIXADO_REC}, 0)), 0) AS VENCIDO,
-               COALESCE(SUM(IIF(R.DT_VENCTO = ?, R.VLR_CTAREC - ${SQL_BAIXADO_REC}, 0)), 0) AS HOJE,
+        SELECT COALESCE(SUM(R.VLR_CTAREC - ${o.bxRec()}), 0) AS ABERTO,
+               COALESCE(SUM(IIF(R.DT_VENCTO < ?, R.VLR_CTAREC - ${o.bxRec()}, 0)), 0) AS VENCIDO,
+               COALESCE(SUM(IIF(R.DT_VENCTO = ?, R.VLR_CTAREC - ${o.bxRec()}, 0)), 0) AS HOJE,
                COUNT(*) AS N
-        FROM TB_CONTA_RECEBER R WHERE R.VLR_CTAREC - ${SQL_BAIXADO_REC} > 0.004`, [hoje, hoje]);
+        FROM TB_CONTA_RECEBER R WHERE R.VLR_CTAREC - ${o.bxRec()} > 0.004${o.filtroRec() ? ` AND ${o.filtroRec()}` : ''}`, [hoje, hoje]);
       out.receber = { aberto: r2(r[0]?.ABERTO), vencido: r2(r[0]?.VENCIDO), hoje: r2(r[0]?.HOJE), quantidade: num(r[0]?.N) };
     }
     if (hasTable('TB_CONTA_PAGAR')) {
       const p = await query(db, `
-        SELECT COALESCE(SUM(P.VLR_CTAPAG - ${SQL_BAIXADO_PAG}), 0) AS ABERTO,
-               COALESCE(SUM(IIF(P.DT_VENCTO < ?, P.VLR_CTAPAG - ${SQL_BAIXADO_PAG}, 0)), 0) AS VENCIDO,
-               COALESCE(SUM(IIF(P.DT_VENCTO = ?, P.VLR_CTAPAG - ${SQL_BAIXADO_PAG}, 0)), 0) AS HOJE,
+        SELECT COALESCE(SUM(P.VLR_CTAPAG - ${o.bxPag()}), 0) AS ABERTO,
+               COALESCE(SUM(IIF(P.DT_VENCTO < ?, P.VLR_CTAPAG - ${o.bxPag()}, 0)), 0) AS VENCIDO,
+               COALESCE(SUM(IIF(P.DT_VENCTO = ?, P.VLR_CTAPAG - ${o.bxPag()}, 0)), 0) AS HOJE,
                COUNT(*) AS N
-        FROM TB_CONTA_PAGAR P WHERE P.VLR_CTAPAG - ${SQL_BAIXADO_PAG} > 0.004`, [hoje, hoje]);
+        FROM TB_CONTA_PAGAR P WHERE P.VLR_CTAPAG - ${o.bxPag()} > 0.004${o.filtroPag() ? ` AND ${o.filtroPag()}` : ''}`, [hoje, hoje]);
       out.pagar = { aberto: r2(p[0]?.ABERTO), vencido: r2(p[0]?.VENCIDO), hoje: r2(p[0]?.HOJE), quantidade: num(p[0]?.N) };
     }
     if (hasTable('TB_MOVDIARIO')) {
@@ -922,6 +997,8 @@ async function resumo() {
 }
 
 module.exports = {
+  conciliacaoPrevia,
+  conciliar,
   apoio,
   buscarPessoas,
   resumo,

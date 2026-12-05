@@ -6,7 +6,7 @@
  * Para caixa e banco: D = entra dinheiro, C = sai. O estudo da base (C:\Work\MT\Limpo\estudo-banco) mostra cada caso.
  */
 
-const { query } = require('./db');
+const { query, columnExists } = require('./db');
 const { localNow } = require('./datetime');
 
 /** Contas do plano padrão do Clipp, achadas pelo código (o ID pode variar de base para base). */
@@ -115,9 +115,39 @@ async function auditar(tx, idFuncionario, descricao, tipo = 11) {
 /** Conta bancária (TB_BANCO_CTA) com a conta do plano dela. */
 async function contaBanco(db, idConta) {
   const rows = await query(db, `
-    SELECT ID_CONTA, TRIM(DESCRICAO) AS DESCRICAO, ID_CTAPLA, STATUS FROM TB_BANCO_CTA WHERE ID_CONTA = ?`, [num(idConta)]);
+    SELECT ID_CONTA, TRIM(DESCRICAO) AS DESCRICAO, ID_CTAPLA, TRIM(STATUS) AS STATUS, DT_ULTCONC, SD_BANCO
+    FROM TB_BANCO_CTA WHERE ID_CONTA = ?`, [num(idConta)]);
   if (!rows.length) throw new Error('Conta bancária não encontrada.');
-  return { id: num(rows[0].ID_CONTA), descricao: String(rows[0].DESCRICAO || ''), ctapla: num(rows[0].ID_CTAPLA) };
+  const r = rows[0];
+  return {
+    id: num(r.ID_CONTA),
+    descricao: String(r.DESCRICAO || ''),
+    ctapla: num(r.ID_CTAPLA),
+    ativa: String(r.STATUS || 'A') !== 'I',
+    ultima_conciliacao: dataSql(r.DT_ULTCONC),
+    saldo_banco: r2(r.SD_BANCO),
+  };
+}
+
+function dataSql(v) {
+  if (!v) return null;
+  if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  const m = String(v).match(/^(d{4})-(d{2})-(d{2})/);
+  return m ? m[0] : null;
+}
+
+/**
+ * Regras de toda gravação no banco: conta ativa e data a partir da última conciliação.
+ * Depois de conciliado, o período fica fechado: nada entra com data anterior a ele.
+ */
+async function conferirMovimentoBanco(db, idConta, dia) {
+  const conta = await contaBanco(db, idConta);
+  if (!conta.ativa) throw new Error(`A conta ${conta.descricao} está inativa.`);
+  if (conta.ultima_conciliacao && dia && dia < conta.ultima_conciliacao) {
+    const [y, m, d] = conta.ultima_conciliacao.split('-');
+    throw new Error(`A conta ${conta.descricao} foi conciliada até ${d}/${m}/${y}. Não dá para lançar com data anterior.`);
+  }
+  return conta;
 }
 
 async function contaBancoPorPlano(db, idCtapla) {
@@ -134,6 +164,7 @@ async function movimentoBanco(tx, {
 }) {
   const t = agora();
   const dia = data || t.data;
+  await conferirMovimentoBanco(tx, idConta, dia);
   const id = await gen(tx, 'GEN_TB_BANCO_CTA_MOVTO_ID');
   const v = r2(valor);
   await query(tx, `
@@ -159,13 +190,68 @@ async function resolverDestino(db, destino) {
   const plano = await contasPlano(db);
   if (destino?.tipo === 'banco' || num(destino?.id_conta) > 0) {
     const conta = await contaBanco(db, destino.id_conta);
+    if (!conta.ativa) throw new Error(`A conta ${conta.descricao} está inativa.`);
     if (!conta.ctapla) throw new Error(`A conta ${conta.descricao} não tem conta no plano de contas.`);
     return { tipo: 'banco', ctapla: conta.ctapla, conta };
   }
   return { tipo: 'caixa', ctapla: plano.caixa, conta: null };
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Origem dos títulos: Clipp ou Manage                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Base com Manage: o título do Manage tem ID_NF (ou ID_OS) e o recebimento fica em VLR_PAGO/DT_RECEB, sem a baixa do Clipp.
+ * - Gestor só com Clipp (usa_manage = 0): receber e pagar ignoram os títulos do Manage.
+ * - Gestor com Manage (usa_manage = 1): entram, e o que o Manage marcou como recebido conta como baixado.
+ * Estudo na base CLIPPCOMMANAGE.FDB: 1.179 títulos recebidos no Manage sem baixa no Clipp apareciam em aberto.
+ */
+const cacheOrigem = new Map();
+
+function bxRec(a) {
+  return `(SELECT COALESCE(SUM(COALESCE(B.VLR_RECEB, 0) - COALESCE(B.VLR_JURO, 0) - COALESCE(B.VLR_ACRESC, 0)
+    + COALESCE(B.VLR_DESC, 0) + COALESCE(B.VLR_RENEG, 0)), 0) FROM TB_CTAREC_BAIXA B WHERE B.ID_CTAREC = ${a}.ID_CTAREC)`;
+}
+
+function bxPag(a) {
+  return `(SELECT COALESCE(SUM(COALESCE(B.VLR_PAGO, 0) - COALESCE(B.VLR_ACRESC, 0) + COALESCE(B.VLR_DESC, 0)), 0)
+    FROM TB_CTAPAG_BAIXA B WHERE B.ID_CTAPAG = ${a}.ID_CTAPAG)`;
+}
+
+async function origemTitulos(db) {
+  const { loadAppConfig, lerUsaManage } = require('./config');
+  const cfg = loadAppConfig();
+  const chave = `${cfg.host || ''}|${cfg.database || ''}`;
+  let c = cacheOrigem.get(chave);
+  if (!c) {
+    c = {
+      recNf: await columnExists(db, 'TB_CONTA_RECEBER', 'ID_NF'),
+      recOs: await columnExists(db, 'TB_CONTA_RECEBER', 'ID_OS'),
+      recPago: (await columnExists(db, 'TB_CONTA_RECEBER', 'VLR_PAGO')) && (await columnExists(db, 'TB_CONTA_RECEBER', 'DT_RECEB')),
+      pagNf: await columnExists(db, 'TB_CONTA_PAGAR', 'ID_NF'),
+    };
+    cacheOrigem.set(chave, c);
+  }
+  const manage = lerUsaManage(cfg) === 1;
+  return {
+    manage,
+    /** Condição para o WHERE (vazia quando não precisa filtrar). */
+    filtroRec: (a = 'R') => (c.recNf && !manage ? `${a}.ID_NF IS NULL${c.recOs ? ` AND ${a}.ID_OS IS NULL` : ''}` : ''),
+    filtroPag: (a = 'P') => (c.pagNf && !manage ? `${a}.ID_NF IS NULL` : ''),
+    /** Quanto do título já foi baixado. */
+    bxRec: (a = 'R') => (c.recPago && manage
+      ? `IIF(${a}.DT_RECEB IS NOT NULL AND COALESCE(${a}.VLR_PAGO, 0) <= 0, ${a}.VLR_CTAREC, MAXVALUE(${bxRec(a)}, COALESCE(${a}.VLR_PAGO, 0)))`
+      : bxRec(a)),
+    bxPag: (a = 'P') => bxPag(a),
+  };
+}
+
 module.exports = {
+  origemTitulos,
+  conferirMovimentoBanco,
+  dataSql,
   COD_PLANO,
   num,
   r2,
