@@ -1044,10 +1044,7 @@
             <button type="button" class="tab active" data-fat="nfse" role="tab" aria-selected="true">NFS-e</button>
           </div>
           <section id="fat-painel-nfse" class="fat-painel" role="tabpanel">
-            <div class="fat-vazio">
-              <h2>NFS-e</h2>
-              <p>Os serviços finalizados aparecem aqui para gerar a nota de serviço.</p>
-            </div>
+            <div id="fat-nfse-lista"></div>
           </section>
         </div>
 
@@ -1252,6 +1249,7 @@
             <button type="button" class="tab" data-cfg-tab="saida">Saída</button>
             <button type="button" class="tab" data-cfg-tab="clientes">Mensagem padrão</button>
             <button type="button" class="tab" data-cfg-tab="servicos">Serviços</button>
+            <button type="button" class="tab" data-cfg-tab="nfse" id="cfg-tab-btn-nfse" hidden>NFS-e</button>
             <button type="button" class="tab" data-cfg-tab="etiquetas">Etiquetas</button>
             <button type="button" class="tab" data-cfg-tab="conexoes">Conexões</button>
             <button type="button" class="tab" data-cfg-tab="pagamentos" id="cfg-tab-btn-pagamentos" hidden>Pagamentos</button>
@@ -1392,6 +1390,60 @@
           </div>
           <div id="cfg-tab-servicos" class="cfg-tab" hidden>
             <div id="cfg-os-mensagens"></div>
+          </div>
+          <div id="cfg-tab-nfse" class="cfg-tab" hidden>
+            <div class="pref-card">
+              <h3>NFS-e nacional</h3>
+              <p class="hint" id="cfg-nfse-municipio">O município sai da cidade do emitente no Clipp (TB_CIDADE_SIS).</p>
+              <label>Ambiente
+                <select id="cfg-nfse-ambiente">
+                  <option value="homologacao">Homologação</option>
+                  <option value="producao">Produção</option>
+                </select>
+              </label>
+              <label>Código de tributação nacional
+                <input id="cfg-nfse-trib" inputmode="numeric" maxlength="6" placeholder="6 dígitos" autocomplete="off">
+              </label>
+              <label>Código NBS
+                <input id="cfg-nfse-nbs" inputmode="numeric" maxlength="9" placeholder="9 dígitos, se o município exigir" autocomplete="off">
+              </label>
+              <label>Série da DPS
+                <input id="cfg-nfse-serie" inputmode="numeric" maxlength="5" value="1" autocomplete="off">
+              </label>
+              <label>Inscrição municipal
+                <input id="cfg-nfse-im" maxlength="15" autocomplete="off">
+              </label>
+              <label>Simples Nacional
+                <select id="cfg-nfse-simples">
+                  <option value="">Usar o cadastro do emitente</option>
+                  <option value="1">Não optante</option>
+                  <option value="2">MEI</option>
+                  <option value="3">ME/EPP</option>
+                </select>
+              </label>
+              <label id="cfg-nfse-reg-linha">Regime de apuração do Simples
+                <select id="cfg-nfse-reg">
+                  <option value="1">Federais e municipal pelo Simples</option>
+                  <option value="2">Federais pelo Simples e ISSQN fora</option>
+                  <option value="3">Federais e municipal fora do Simples</option>
+                </select>
+              </label>
+              <label>Regime especial de tributação
+                <select id="cfg-nfse-esp">
+                  <option value="0">Nenhum</option>
+                  <option value="1">Ato cooperado</option>
+                  <option value="2">Estimativa</option>
+                  <option value="3">Microempresa municipal</option>
+                  <option value="4">Notário ou registrador</option>
+                  <option value="5">Profissional autônomo</option>
+                  <option value="6">Sociedade de profissionais</option>
+                  <option value="9">Outros</option>
+                </select>
+              </label>
+              <p class="hint">A emissão exige CPF ou CNPJ do cliente. O certificado A1 continua na tela de serviço. Homologação imprime a tarja “NFS-e sem validade jurídica”.</p>
+              <button type="button" class="btn primary" id="cfg-nfse-salvar">Salvar NFS-e</button>
+              <p class="hint" id="cfg-nfse-aviso"></p>
+            </div>
           </div>
           <div id="cfg-tab-pagamentos" class="cfg-tab" hidden>
             <div id="cfg-fin-pagamentos"></div>
@@ -1832,7 +1884,7 @@
   <script src="central-ofertas.js?v=21"></script>
   <script src="os.js?v=30"></script>
   <script src="financeiro.js?v=4"></script>
-  <script src="faturamento.js?v=1"></script>
-  <script src="app.js?v=308"></script>
+  <script src="faturamento.js?v=2"></script>
+  <script src="app.js?v=309"></script>
 </body>
 </html>

@@ -63,6 +63,7 @@ router.get('/os/cnpj/:cnpj', rota(async (req) => ({ empresa: await os.consultarC
 router.get('/os/itens', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, rota((req) => os.buscarItens(req.query.q, req.query.aba)));
 router.get('/os/nfse/config', rota(() => nfse.lerConfigPublica()));
 router.post('/os/nfse/config', rota((req) => nfse.salvarConfig(req.body)));
+router.get('/os/nfse/notas', rota(() => nfse.listar()));
 router.get('/os/config', rota(() => ({
   limites: os.lerLimites(),
   perfil: os.perfilServicos(),
@@ -140,6 +141,15 @@ router.post('/os/:id/cancelar', rota((req) => os.cancelar(req.params.id, usuario
 router.get('/os/:id/nfse', rota((req) => nfse.consultar(req.params.id)));
 router.post('/os/:id/nfse', rota((req) => nfse.emitir(req.params.id, usuario(req))));
 router.post('/os/:id/nfse/cancelar', rota((req) => nfse.cancelar(req.params.id, req.body || {}, usuario(req))));
+router.get('/os/:id/nfse/danfse', async (req, res) => {
+  try {
+    const doc = await nfse.danfseHtml(req.params.id);
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.send(doc);
+  } catch (err) {
+    res.status(400).type('html').send(`<!DOCTYPE html><meta charset="utf-8"><p>${String(err.message || 'Não foi possível abrir o DANFSe.').replace(/[<>&]/g, '')}</p>`);
+  }
+});
 router.get('/os/:id/nfse/xml', async (req, res) => {
   try {
     const doc = await nfse.xmlDaOs(req.params.id);

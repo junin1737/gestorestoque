@@ -313,11 +313,12 @@ async function pedirWhatsapp(acao) {
 
 function setCfgTab(tab) {
   if (tab === 'supervisor' && !state.usuario?.supervisor) tab = 'tema';
+  if (tab === 'nfse' && !podeServicos()) tab = 'tema';
   if ((tab === 'pagamentos' || tab === 'comissoes') && !podeFinanceiro()) tab = 'tema';
   stateCfgTab = tab || 'tema';
   state.cfgTab = stateCfgTab;
   $$('#cfg-tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.cfgTab === stateCfgTab));
-  ['tema', 'produtos', 'tributos', 'saida', 'clientes', 'servicos', 'etiquetas', 'conexoes', 'pagamentos', 'comissoes', 'importacao', 'supervisor'].forEach((id) => {
+  ['tema', 'produtos', 'tributos', 'saida', 'clientes', 'servicos', 'nfse', 'etiquetas', 'conexoes', 'pagamentos', 'comissoes', 'importacao', 'supervisor'].forEach((id) => {
     const pane = $(`#cfg-tab-${id}`);
     if (pane) pane.hidden = id !== stateCfgTab;
   });
@@ -325,7 +326,7 @@ function setCfgTab(tab) {
   if (stateCfgTab === 'comissoes') window.Financeiro?.montarCfgComissoes($('#cfg-fin-comissoes'));
   const salvar = $('#cfg-params-salvar');
   if (salvar) {
-    salvar.hidden = ['tema', 'produtos', 'clientes', 'servicos', 'etiquetas', 'conexoes', 'importacao', 'supervisor', 'pagamentos', 'comissoes'].includes(stateCfgTab);
+    salvar.hidden = ['tema', 'produtos', 'clientes', 'servicos', 'nfse', 'etiquetas', 'conexoes', 'importacao', 'supervisor', 'pagamentos', 'comissoes'].includes(stateCfgTab);
     const barra = salvar.closest('.toolbar');
     if (barra) barra.hidden = salvar.hidden;
   }
@@ -336,6 +337,7 @@ function setCfgTab(tab) {
     saida: 'Saída',
     clientes: 'Mensagem padrão',
     servicos: 'Mensagens padrão dos serviços',
+    nfse: 'NFS-e nacional',
     etiquetas: 'Etiquetas',
     conexoes: 'WhatsApp e Instagram',
     pagamentos: 'Formas de pagamento e parcelamento',
@@ -347,6 +349,7 @@ function setCfgTab(tab) {
     $('#page-sub').textContent = subCfg[stateCfgTab] || '';
   }
   if (stateCfgTab === 'servicos') window.Servicos?.montarMensagens?.($('#cfg-os-mensagens'));
+  if (stateCfgTab === 'nfse') carregarNfseConfig();
   if (stateCfgTab === 'etiquetas') window.Gondola?.onEtiquetas();
   if (stateCfgTab === 'conexoes') {
     pintarConexaoInstagram();
@@ -361,6 +364,66 @@ function setCfgTab(tab) {
     cfgMontada = true;
     window.ImportacaoNfe?.mountConfig?.();
   }
+}
+
+function mostrarRegimeNfse() {
+  const linha = $('#cfg-nfse-reg-linha');
+  if (linha) linha.hidden = $('#cfg-nfse-simples')?.value !== '3';
+}
+
+async function carregarNfseConfig() {
+  const aviso = $('#cfg-nfse-aviso');
+  const simples = $('#cfg-nfse-simples');
+  if (simples && !simples.dataset.ligado) {
+    simples.dataset.ligado = '1';
+    simples.addEventListener('change', mostrarRegimeNfse);
+    $('#cfg-nfse-salvar')?.addEventListener('click', salvarNfseConfig);
+  }
+  const res = await api('/os/nfse/config');
+  if (!res?.ok) {
+    if (aviso) aviso.textContent = res?.error || 'Não foi possível ler a NFS-e.';
+    return;
+  }
+  const set = (id, v) => { const el = $(id); if (el) el.value = v ?? ''; };
+  set('#cfg-nfse-ambiente', res.ambiente || 'homologacao');
+  set('#cfg-nfse-trib', res.cTribNac || '');
+  set('#cfg-nfse-nbs', res.cNbs || '');
+  set('#cfg-nfse-serie', res.serie || '1');
+  set('#cfg-nfse-im', res.im || '');
+  set('#cfg-nfse-simples', res.opSimpNac || '');
+  set('#cfg-nfse-reg', res.regApTribSN || '1');
+  set('#cfg-nfse-esp', res.regEspTrib || '0');
+  mostrarRegimeNfse();
+  const mun = $('#cfg-nfse-municipio');
+  if (mun) {
+    const m = res.municipio;
+    mun.textContent = m?.cMun
+      ? `Município do emitente: ${m.cidade || '—'} / ${m.uf || '—'} · código ${m.cMun} (TB_CIDADE_SIS).`
+      : 'O emitente está sem município na TB_CIDADE_SIS. Grave a cidade do emitente no Clipp.';
+  }
+  if (aviso) aviso.textContent = '';
+}
+
+async function salvarNfseConfig() {
+  const aviso = $('#cfg-nfse-aviso');
+  const res = await api('/os/nfse/config', {
+    method: 'POST',
+    body: {
+      ambiente: $('#cfg-nfse-ambiente')?.value,
+      cTribNac: $('#cfg-nfse-trib')?.value,
+      cNbs: $('#cfg-nfse-nbs')?.value,
+      serie: $('#cfg-nfse-serie')?.value,
+      im: $('#cfg-nfse-im')?.value,
+      opSimpNac: $('#cfg-nfse-simples')?.value,
+      regApTribSN: $('#cfg-nfse-reg')?.value,
+      regEspTrib: $('#cfg-nfse-esp')?.value,
+    },
+  });
+  if (!res?.ok) {
+    if (aviso) aviso.textContent = res?.error || 'Não foi possível salvar.';
+    return;
+  }
+  if (aviso) aviso.textContent = 'NFS-e salva.';
 }
 
 async function carregarAbaSupervisor() {
@@ -1442,6 +1505,7 @@ function mostrarNavServicos() {
   if ($('#nav-servicos-mobile')) $('#nav-servicos-mobile').hidden = !mostrar;
   if ($('#nav-faturamento')) $('#nav-faturamento').hidden = !mostrar;
   if ($('#nav-faturamento-mobile')) $('#nav-faturamento-mobile').hidden = !mostrar;
+  if ($('#cfg-tab-btn-nfse')) $('#cfg-tab-btn-nfse').hidden = !mostrar;
   ['nav-rel-servicos', 'nav-rel-servicos-mobile'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = !mostrar;

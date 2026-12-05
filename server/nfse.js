@@ -19,17 +19,6 @@ const xml = require('./nfse-xml');
 const TABELA = 'GESTOR_NFSE';
 const GERADOR = 'GESTOR_GEN_NFSE';
 
-const CIDADES = {
-  MATUTINA: '3141207',
-  'SAO GOTARDO': '3162104',
-  'CARMO DO PARANAIBA': '3114303',
-  'RIO PARANAIBA': '3155504',
-  TIROS: '3168903',
-  'PATOS DE MINAS': '3148004',
-  ARAPUA: '3103504',
-  'CAMPOS ALTOS': '3111507',
-  IBIA: '3129608',
-};
 
 function num(v) {
   const n = Number(v);
@@ -39,10 +28,6 @@ function txt(v, max) {
   const s = String(v ?? '').replace(/\s+/g, ' ').trim();
   return max ? s.slice(0, max) : s;
 }
-function semAcento(s) {
-  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
-}
-
 function configNfse() {
   const cfg = loadAppConfig().nfse || {};
   const op = ['1', '2', '3'].includes(String(cfg.opSimpNac || '')) ? String(cfg.opSimpNac) : '';
@@ -56,6 +41,7 @@ function configNfse() {
     regApTribSN: reg,
     regEspTrib: ['0', '1', '2', '3', '4', '5', '6', '9'].includes(String(cfg.regEspTrib || '0')) ? String(cfg.regEspTrib || '0') : '0',
     im: txt(cfg.im, 15),
+    ambiente: cfg.ambiente === 'producao' ? 'producao' : 'homologacao',
   };
 }
 
@@ -75,19 +61,35 @@ function salvarConfig(body) {
     regApTribSN: ['1', '2', '3'].includes(String(body?.regApTribSN || '')) ? String(body.regApTribSN) : '1',
     regEspTrib: ['0', '1', '2', '3', '4', '5', '6', '9'].includes(String(body?.regEspTrib ?? '0')) ? String(body.regEspTrib ?? '0') : '0',
     im: txt(body?.im, 15),
+    ambiente: body?.ambiente === 'producao' ? 'producao' : 'homologacao',
   };
   saveAppConfig(atual);
   return lerConfigPublica();
 }
 
-function lerConfigPublica() {
+async function lerConfigPublica() {
   const fiscal = certificado.publicFiscalConfig();
   const cfg = configNfse();
+  let municipio = null;
+  try {
+    municipio = await withDb(async (db) => {
+      const loja = await prestador(db);
+      return {
+        cMun: loja.cMun,
+        cidade: loja.cidade,
+        uf: loja.uf,
+        nome: loja.nome,
+        cnpj: loja.cnpj,
+      };
+    });
+  } catch {
+    municipio = null;
+  }
   return {
     ...cfg,
-    ambiente: fiscal.ambiente === 'producao' ? 'producao' : 'homologacao',
-    tpAmb: fiscal.ambiente === 'producao' ? '1' : '2',
+    tpAmb: cfg.ambiente === 'producao' ? '1' : '2',
     certificado: fiscal.tipo === 'a1' && !!fiscal.arquivoPfx && fiscal.hasSenha ? 'a1' : fiscal.tipo || '',
+    municipio,
   };
 }
 
@@ -273,8 +275,8 @@ async function prestador(db) {
     ? 'LEFT JOIN TB_CIDADE_SIS C ON C.ID_CIDADE = E.ID_CIDADE'
     : '';
   const cidadeSel = hasTable('TB_CIDADE_SIS')
-    ? 'C.NOME AS CIDADE, C.ID_CIDADE'
-    : 'CAST(NULL AS VARCHAR(80)) AS CIDADE, E.ID_CIDADE';
+    ? 'C.NOME AS CIDADE, C.SIGLA_UF AS UF, COALESCE(C.ID_CIDADE, E.ID_CIDADE) AS ID_CIDADE'
+    : 'CAST(NULL AS VARCHAR(80)) AS CIDADE, CAST(NULL AS VARCHAR(2)) AS UF, E.ID_CIDADE';
   const rows = await query(db, `
     SELECT FIRST 1 E.CNPJ, E.NOME, E.NOME_FANTA,
            ${simplesCol ? `E.${simplesCol}` : "CAST(NULL AS VARCHAR(1))"} AS SIMPLES,
@@ -284,17 +286,34 @@ async function prestador(db) {
     ${cidadeJoin}`);
   const r = rows[0] || {};
   const cnpj = String(r.CNPJ || '').replace(/\D/g, '');
-  let cMun = String(r.ID_CIDADE || '').replace(/\D/g, '');
-  if (!/^\d{7}$/.test(cMun)) cMun = CIDADES[semAcento(r.CIDADE)] || '';
+  const cMun = String(r.ID_CIDADE || '').replace(/\D/g, '');
   const simples = String(r.SIMPLES || '').trim().toUpperCase();
   return {
     cnpj,
     nome: txt(r.NOME_FANTA) || txt(r.NOME),
     im: txt(r.IM, 15),
-    cMun,
+    cMun: /^\d{7}$/.test(cMun) ? cMun : '',
     cidade: txt(r.CIDADE),
+    uf: txt(r.UF),
     opSimpNacSugerido: simples === 'S' || simples === '1' ? '3' : '1',
   };
+}
+
+async function documentoCliente(db, idCliente, docSnapshot) {
+  const doSnap = String(docSnapshot || '').replace(/\D/g, '');
+  if (doSnap.length === 11 || doSnap.length === 14) return doSnap;
+  if (!num(idCliente) || !hasTable('TB_CLIENTE')) return '';
+  const temPf = hasTable('TB_CLI_PF') && await columnExists(db, 'TB_CLI_PF', 'CPF');
+  const temPj = hasTable('TB_CLI_PJ') && await columnExists(db, 'TB_CLI_PJ', 'CNPJ');
+  const rows = await query(db, `
+    SELECT ${temPf ? 'PF.CPF' : "CAST(NULL AS VARCHAR(20))"} AS CPF,
+           ${temPj ? 'PJ.CNPJ' : "CAST(NULL AS VARCHAR(20))"} AS CNPJ
+    FROM TB_CLIENTE C
+    ${temPf ? 'LEFT JOIN TB_CLI_PF PF ON PF.ID_CLIENTE = C.ID_CLIENTE' : ''}
+    ${temPj ? 'LEFT JOIN TB_CLI_PJ PJ ON PJ.ID_CLIENTE = C.ID_CLIENTE' : ''}
+    WHERE C.ID_CLIENTE = ?`, [num(idCliente)]);
+  const doc = String(rows[0]?.CNPJ || rows[0]?.CPF || '').replace(/\D/g, '');
+  return doc.length === 11 || doc.length === 14 ? doc : '';
 }
 
 function materialCertificado() {
@@ -346,13 +365,16 @@ async function emitir(idOs, usuario) {
     const loja = await prestador(db);
     if (loja.cnpj.length !== 14) throw new Error('O cadastro do emitente está sem CNPJ.');
     if (!/^\d{7}$/.test(loja.cMun)) {
-      throw new Error(`Não achei o código IBGE de ${loja.cidade || 'o município do emitente'}.`);
+      throw new Error('O emitente está sem município. No Clipp, grave a cidade do emitente para o código sair da TB_CIDADE_SIS.');
     }
-    await conferirConvenio(loja.cMun, material, material.tpAmb);
+    const docTomador = await documentoCliente(db, os.id_cliente, os.cliente?.documento);
+    if (!docTomador) throw new Error('A NFS-e exige CPF ou CNPJ do cliente. Cadastre o documento antes de emitir.');
+    const tpAmb = cfg.ambiente === 'producao' ? '1' : '2';
+    await conferirConvenio(loja.cMun, material, tpAmb);
     const op = cfg.opSimpNac || loja.opSimpNacSugerido;
     const nDps = await proximoNumero(db, loja.cnpj, cfg.serie);
     const montada = xml.montarInfDps({
-      tpAmb: material.tpAmb,
+      tpAmb,
       cMun: loja.cMun,
       cnpj: loja.cnpj,
       serie: cfg.serie,
@@ -362,7 +384,7 @@ async function emitir(idOs, usuario) {
       opSimpNac: op,
       regApTribSN: cfg.regApTribSN,
       regEspTrib: cfg.regEspTrib,
-      tomador: { doc: os.cliente?.documento, nome: os.cliente?.nome },
+      tomador: { doc: docTomador, nome: os.cliente?.nome || '' },
       cTribNac: cfg.cTribNac,
       cNbs: cfg.cNbs,
       descricao: servico.descricao || `Servico da O.S ${os.id}`,
@@ -370,7 +392,7 @@ async function emitir(idOs, usuario) {
     });
     const chaves = xml.pemDoPfx(material.pfx, material.senha);
     const assinada = xml.assinarInfDps(montada.inf, montada.id, chaves.keyPem, chaves.certB64);
-    const envio = await pedir(`${bases(material.tpAmb).sefin}/nfse`, {
+    const envio = await pedir(`${bases(tpAmb).sefin}/nfse`, {
       method: 'POST',
       body: { dpsXmlGZipB64: xml.gzipB64(assinada.xml) },
       pfx: material.pfx,
@@ -397,19 +419,38 @@ async function emitir(idOs, usuario) {
         ID, ID_OS, SERIE, N_DPS, ID_DPS, CHAVE, STATUS, AMBIENTE, CNPJ_PREST, VLR, C_TRIB_NAC, MOTIVO, DH_EMISSAO, ARQUIVO
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${sqlTimestamp()}, ?)`, [
       id, os.id, montada.serie, montada.nDps, montada.id, ok ? chave : null,
-      ok ? 'autorizada' : 'rejeitada', material.tpAmb, loja.cnpj, servico.valor, cfg.cTribNac,
+      ok ? 'autorizada' : 'rejeitada', tpAmb, loja.cnpj, servico.valor, cfg.cTribNac,
       txt(motivo, 1000) || null, arquivo,
     ]);
     await osMod._historico(db, os.id, usuario, ok
       ? `NFS-e autorizada ${chave}`
       : `NFS-e rejeitada: ${txt(motivo, 220)}`);
     if (!ok) throw new Error(motivo);
-    return { nfse: await ultimaDaOs(db, os.id), ambiente: material.tpAmb === '1' ? 'producao' : 'homologacao' };
+    return { nfse: await ultimaDaOs(db, os.id), ambiente: tpAmb === '1' ? 'producao' : 'homologacao' };
   });
 }
 
 async function consultar(idOs) {
   return comBase(async (db) => ({ nfse: await ultimaDaOs(db, idOs) }));
+}
+
+async function listar() {
+  return comBase(async (db) => {
+    await ensureNfseSchema(db);
+    const rows = await query(db, `SELECT FIRST 40 * FROM ${TABELA} ORDER BY ID DESC`);
+    return { notas: rows.map(mapNota) };
+  });
+}
+
+async function danfseHtml(idOs) {
+  return comBase(async (db) => {
+    const nota = await ultimaDaOs(db, idOs);
+    if (!nota || nota.status !== 'autorizada') throw new Error('Só há DANFSe de NFS-e autorizada.');
+    const corpo = lerArquivo(nota.arquivo);
+    if (!corpo) throw new Error('O XML desta NFS-e não está neste computador.');
+    const loja = await prestador(db);
+    return require('./nfse-danfse').html({ xml: corpo, nota, cidade: loja.cidade, uf: loja.uf });
+  });
 }
 
 async function xmlDaOs(idOs) {
@@ -465,6 +506,8 @@ module.exports = {
   salvarConfig,
   emitir,
   consultar,
+  listar,
   cancelar,
   xmlDaOs,
+  danfseHtml,
 };
